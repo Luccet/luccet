@@ -59,7 +59,7 @@ function htmlAttributes(head, add) {
 
 // ---------------------------------------------------------------- build
 
-// build(text, file, {noScripts}) -> null when the file is not a note, else
+// build(text, file, {noScripts, csp}) -> null when the file is not a note, else
 // {html, diagnostics, warnings, math: {total}, use, nonce, toFile}. The
 // formulas are MathML, as the engine writes them.
 function build(text, file, opts = {}) {
@@ -91,7 +91,24 @@ function build(text, file, opts = {}) {
   // The formulas are the engine's MathML, like the rest of the body.
   // data-katex on the tag, read before 2.0, is named so it can be removed.
   if (attrs['data-katex'] !== undefined) warnings.push('data-katex on the luccet.js tag is not read since 2.0, when math became built in: remove it');
-  const body = luccet.emit(a.ast, a.opts);
+  const layoutRules = new Map();
+  const layout = opts.csp ? {
+    add(kind, value) {
+      if (kind === 'align' && !['left', 'right', 'center'].includes(value)) return '';
+      if (kind === 'start' && !/^\d+$/.test(value)) return '';
+      if (kind === 'cols' && (!/^[-\w\s.,%()/+*]+$/.test(value) || /url|expression|\\/i.test(value))) return '';
+      const hex = Buffer.from(value, 'utf8').toString('hex') || '00';
+      const cls = `t-layout-${kind}-${hex}`;
+      layoutRules.set(cls, { kind, value });
+      return cls;
+    },
+  } : null;
+  const body = luccet.emit(a.ast, { ...a.opts, ...(layout ? { layout } : {}) });
+  const layoutCss = layoutRules.size ? [...layoutRules].sort(([a], [b]) => a.localeCompare(b)).map(([cls, r]) => {
+    if (r.kind === 'align') return `.luccet td.${cls},.luccet th.${cls}{text-align:${r.value}}`;
+    if (r.kind === 'cols') return `.luccet .t-cols.${cls}{--t-cols:${r.value}}`;
+    return `.luccet pre[data-lines][data-start].${cls}{--t-start:${r.value}}`;
+  }).join('\n') + '\n' : '';
   // The emitter's own diagnostic (output.limit), found only now: on the page and the console like the others.
   for (const d of (a.ast.data && a.ast.data.luccet && a.ast.data.luccet.diagnostics) || []) if (d.code === 'output.limit') notes.push(Object.assign({ filePosition: a.toFile(d.position) }, d));
   const total = (body.match(/\bclass="(?:[^"]*\s)?t-math[\s"]/g) || []).length;
@@ -144,10 +161,11 @@ function build(text, file, opts = {}) {
   const css = attrs['data-css'];
   const base = sheets.find((s) => s.href != null && (s.href === css || /(?:^|\/)luccet(?:\.min)?\.css$/i.test(s.href.replace(/[?#].*$/, ''))));
   const after = use.filter(isCss).map((u) => link(u));
+  if (layoutCss && opts.layoutHref) after.push(link(opts.layoutHref));
   if (base) {
     head = [head.slice(0, base.start), head.slice(base.start, base.end), ...after.map((x) => `\n${x}`), head.slice(base.end)].join('');
   } else {
-    const own = css ? link(css) : `<style id="luccet-style"${n}>\n${luccet.css}</style>`;
+    const own = css ? link(css) : opts.csp ? link('luccet.css') : `<style id="luccet-style"${n}>\n${luccet.css}</style>`;
     const group = [own, ...after];
     const at = sheets.length ? sheets[0].start : head.length;
     head = at < head.length ? `${head.slice(0, at)}${group.join('\n')}\n${head.slice(at)}` : `${head}\n${group.join('\n')}`;
@@ -171,7 +189,7 @@ function build(text, file, opts = {}) {
     ...(notes.length ? [`<script type="application/json" id="luccet-diagnostics">${scriptJson(notes.map(({ filePosition, ...d }) => d))}</script>`] : []),
     '',
   ].join('\n');
-  return { html: page, diagnostics: notes, warnings, math: { total }, use, nonce: attrs['data-nonce'] || null, toFile: a.toFile };
+  return { html: page, diagnostics: notes, warnings, math: { total }, use, nonce: attrs['data-nonce'] || null, toFile: a.toFile, layoutCss };
 }
 
 module.exports = { build, decodeSource, escAttr };

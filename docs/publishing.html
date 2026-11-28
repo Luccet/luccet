@@ -217,7 +217,7 @@ luccet build notes/maps.html -o site/maps.html
 **Publish the note itself when:**
 
 - **its add-ons are remote** (`https://…` in `data-use`). They are not loaded under Node, so the build writes the names they declare without their schema: no labels, no numbers. The build warns about each one;
-- **the host sends a strict CSP** and the note has aligned table columns or `cols` grids: those come as `style` attributes in a built page (see [Built pages and CSP](#csp-built));
+- **the host sends a strict CSP**: use `luccet build --csp` for a built page, and review any author-written styles or scripts (see [Built pages and CSP](#csp-built));
 - you want one file that is both the source and the page.
 
 **What changes** between the note and the built page:
@@ -298,11 +298,17 @@ A nonce protects only when it is new and unguessable for every response. A stati
 
 ### Built pages and CSP {#csp-built}
 
-A page written by `luccet build` holds the HTML of `luccet.toHTML`, which has `style` attributes for column alignment and `cols` grids: `luccet.js` does not move them to the CSSOM on a built page. Under a strict policy, they are blocked, and the tables lose their alignment. The math, MathML without `style` attributes, is not affected.
+A page written by `luccet build` normally holds inline styles for table alignment, `cols` grids and code line numbering. Use `--csp` to write those engine-generated layout rules to a sibling external stylesheet, and to link `luccet.css` instead of embedding the base stylesheet:
 
-The inline base `<style id="luccet-style">` is blocked too, and with it the rules the math needs, unless the note's head links `luccet.css` (the build keeps that link as the base) or the tag has `data-nonce`.
+```sh
+luccet build notes/maps.html -o dist/maps.html --csp
+```
 
-For a host with a strict policy, publish the note itself, or a built page whose head links `luccet.css`, accepting that aligned columns and grids lose their styles.
+Publish `dist/maps.html`, `dist/maps.html.luccet-layout.css` when the note needs layout rules, and `luccet.css` beside the page. The command requires `-o OUT` so it can write the stylesheet. For a directory build, each page gets its own stylesheet only when it needs generated layout. This mode preserves table alignment, grids and numbered code without JavaScript, and emits no engine-generated `style` attributes.
+
+The regular build's inline base `<style id="luccet-style">` is blocked too, and with it the rules the math needs, unless the note's head links `luccet.css` (the build keeps that link as the base) or the tag has `data-nonce`. `--csp` links `luccet.css` automatically when the note does not already link a base stylesheet.
+
+`--csp` covers engine-generated layout. Author-written style attributes or inline stylesheets in the note remain subject to the policy, as do the note's inline scripts described above.
 
 ### Browsers report differently {#csp-reports}
 

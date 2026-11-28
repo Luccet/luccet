@@ -826,6 +826,22 @@ test('build --json, mv --json, index --json: one object on stdout, the lines on 
   eq([j.wrote, j.stale], [false, ['j/idx/search.json']], 'the stale file named');
 });
 
+test('build --csp writes external engine layout with deterministic classes and no generated style attributes', () => {
+  write('csp/n.html', `${FIRST}<script src="luccet.js"></script>\n\n| left | right |\n|:--|--:|\n| a | b |\n\n::::row{cols="2 1"}\n:::cell\none\n:::\n:::cell\ntwo\n:::\n::::\n\n\`\`\`js {lines start=10}\na\nb\n\`\`\`\n`);
+  const r = run(['build', 'csp/n.html', '-o', 'csp/out/n.html', '--csp']);
+  exits(r, 0, 'build --csp');
+  const html = read('csp/out/n.html');
+  const css = read('csp/out/n.html.luccet-layout.css');
+  ok(/<link rel="stylesheet" href="luccet\.css">/.test(html), 'base stylesheet is external');
+  ok(/<link rel="stylesheet" href="n\.html\.luccet-layout\.css">/.test(html), 'layout stylesheet is linked next to the page');
+  ok(!/<style\b/.test(html) && !/\sstyle="/.test(html), 'engine output has no inline stylesheet or style attributes');
+  ok(css.includes('text-align:right') && css.includes('--t-cols:minmax(0,2fr) minmax(0,1fr)') && css.includes('--t-start:10'), `table, grid and line-number rules: ${css}`);
+  const repeat = run(['build', 'csp/n.html', '-o', 'csp/out/n.html', '--csp']);
+  exits(repeat, 0, 'repeat --csp build');
+  ok(read('csp/out/n.html.luccet-layout.css') === css, 'deterministic stylesheet content');
+  exits(run(['build', 'csp/n.html', '--csp']), 2, '--csp requires output');
+});
+
 test('index: glossary.json holds the terms the notes define, by key then note, at file lines, with their definitions; a term defined twice and a :term no note defines are said on stderr; --check counts the file', () => {
   write('gl/luccet.js', '');
   write('gl/a.html', `${FIRST}<title>Alpha</title><script src="luccet.js" data-use="addons/glossary.js"></script>\n# Alpha {#top}\n\nA :dfn[truism] is obvious, see [b](sub/b.html).\n\n:::definition[Kernel]{#k}\nThe $v$ with $T(v)=0$.\n:::\n\nUses: :term[truism], :term[kernels]{title=kernel} and :term[nothing].\n`);

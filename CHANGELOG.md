@@ -4,6 +4,8 @@ Every release of Luccet, called Tern until 2.0, newest first. Versions follow [s
 
 ## Unreleased
 
+- `luccet.compile(source, opts)` parses, transforms and emits once, returning the transformed AST, HTML and ordered diagnostics, including `output.limit`.
+- `luccet build --csp` writes engine-generated table alignment, grid columns and code line numbering to a deterministic sibling stylesheet, and links `luccet.css` instead of inlining it.
 - Warm language-server workspace symbol and incoming-reference requests reuse compact records for unchanged notes across workspaces larger than 512 files.
 - References and table-of-contents entries now honor the 200-character title limit when it cuts through a formula. The copy shows the shortened TeX as text and the original heading keeps its full formula.
 - `luccet search --index` checks a catalogue before ranking results and identifies inconsistent entries, posting lists or token counts. Browser and Node consumers can use [`luccet.search.readIndex`](docs/api.html#search) to validate a parsed `search.json` once at load time.

@@ -40,6 +40,11 @@ declare namespace luccet {
     /** The file position (the note's lines shifted by the head's), set by the command line. */
     filePosition?: Position;
   }
+  export interface Compilation {
+    ast: Root;
+    html: string;
+    diagnostics: Diagnostic[];
+  }
 
   /** A schema entry: the fields docs/schema.html#fields describes, all optional. */
   export interface Spec {
@@ -235,6 +240,8 @@ declare namespace luccet {
     transform(name: string, fn: (ast: Root, ctx: TransformContext) => void, order?: { before?: string; after?: string }): Remove;
     emit(ast: Root, opts?: EmitOptions): string;
     toHTML(source: string, opts?: EmitOptions): string;
+    /** Parses, transforms and emits once. Diagnostics include any output.limit reported during emission. */
+    compile(source: string, opts?: EmitOptions): Compilation;
     check(source: string, opts?: ParseOptions): Diagnostic[];
     visit(tree: Node, fn: Visitor): void;
     visit(tree: Node, type: string, fn: Visitor): void;

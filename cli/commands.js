@@ -30,7 +30,7 @@ const SYNOPSIS = {
   new: 'luccet new FILE [--luccet=PATH] [--use=LIST] [--title=TEXT] [--lang=TAG] [--guarded] [--force]',
   check: 'luccet check PATH… [--json] [--fail-on=error|warning|info] [--quiet] [--no-scripts]',
   parse: 'luccet parse FILE [--transformed] [--compact] [--no-scripts]',
-  build: 'luccet build FILE… [-o OUT] [--json] [--no-scripts]',
+  build: 'luccet build FILE… [-o OUT] [--json] [--csp] [--no-scripts]',
   mv: 'luccet mv FROM… TO [--root=DIR] [--dry-run] [--json]',
   search: 'luccet search QUERY [PATH…] [--index=FILE] [--json] [--limit=N|all] [--no-scripts]',
   index: 'luccet index [PATH…] [-o DIR] [--check] [--all] [--json] [--no-scripts]',
@@ -82,6 +82,8 @@ const usage = () =>
       page goes into DIR, under its name, or under its path in the folder
       given. Formulas are MathML, as the engine writes them.
       --json prints one object instead (the page in it without -o).
+      --csp links luccet.css and writes a sibling external stylesheet for
+      generated table, grid and code-line layout; it needs -o OUT.
       --no-scripts builds without running the note's own code.
   ${SYNOPSIS.mv}
       Move or rename notes, files and folders, and rewrite the relative URLs
@@ -786,11 +788,12 @@ function parse(args) {
 // DIR/its name, a note found in a folder as DIR/its path in that folder, and
 // the files there that are not notes are left out.
 async function buildPage(args) {
-  const { values: o, positionals } = options(args, { output: { type: 'string', short: 'o' }, math: { type: 'string' }, katex: { type: 'boolean' }, diagrams: { type: 'boolean' }, json: { type: 'boolean' }, 'no-scripts': { type: 'boolean' } });
+  const { values: o, positionals } = options(args, { output: { type: 'string', short: 'o' }, math: { type: 'string' }, katex: { type: 'boolean' }, diagrams: { type: 'boolean' }, json: { type: 'boolean' }, csp: { type: 'boolean' }, 'no-scripts': { type: 'boolean' } });
   if (o.help) return help('build');
   if (o.math !== undefined || o.katex) throw new UsageError(`${o.katex ? '--katex' : '--math'} is gone: since 2.0 every formula is MathML, written by the engine, with nothing to pre-render`);
   if (o.diagrams) throw new UsageError('--diagrams is gone: since 2.0 the diagram add-ons are separate (github.com/Luccet/diagrams), and draw a built page\'s diagrams ahead with their own tools/diagrams.js');
   if (!positionals.length) throw new UsageError('FILE is missing');
+  if (o.csp && (o.output === undefined || o.output === '-')) throw new UsageError('--csp needs -o OUT so it can write the external layout stylesheet');
   const stat = (p) => {
     try {
       return fs.statSync(p);
@@ -862,6 +865,13 @@ async function buildMany(positionals, dir, o) {
     if (pages.has(k)) throw new UsageError(`${slash(pages.get(k))} and ${slash(j.file)} would both be written to ${slash(j.page)}`, false);
     pages.set(k, j.file);
   }
+  if (o.csp) {
+    const inputs = new Set(jobs.map((j) => path.resolve(j.file)));
+    for (const j of jobs) {
+      const layout = path.resolve(`${j.page}.luccet-layout.css`);
+      if (pages.has(layout) || inputs.has(layout)) throw new UsageError(`the CSP layout stylesheet path ${slash(layout)} conflicts with another build file`, false);
+    }
+  }
   const built = [];
   let left = 0;
   for (const j of jobs) {
@@ -882,7 +892,10 @@ async function buildMany(positionals, dir, o) {
 async function buildOne(file, out, into, o, { named, urls, projectRoot }) {
   const shown = slash(file); // paths printed, and in --json, with forward slashes on every platform
   const text = read(file, 'build');
-  const r = build(text, file, { noScripts: o['no-scripts'], projectRoot });
+  const layoutOut = o.csp && out ? `${out}.luccet-layout.css` : null;
+  const layoutHref = layoutOut ? path.basename(layoutOut) : null;
+  if (layoutOut && (path.resolve(layoutOut) === path.resolve(file) || path.resolve(layoutOut) === path.resolve(out))) throw new UsageError(`the CSP layout stylesheet path ${slash(layoutOut)} conflicts with another build file`, false);
+  const r = build(text, file, { noScripts: o['no-scripts'], projectRoot, csp: !!o.csp, layoutHref });
   if (!r) {
     if (!named) return null;
     throw new UsageError(`${shown} is not a note (${notNote(text)})`, false);
@@ -910,10 +923,18 @@ async function buildOne(file, out, into, o, { named, urls, projectRoot }) {
     } catch (e) {
       throw new UsageError(`cannot write ${slash(out)}: ${e.code === 'EISDIR' ? 'it is a directory' : e.message}`, false);
     }
+    if (layoutOut && r.layoutCss) {
+      try {
+        fs.writeFileSync(layoutOut, r.layoutCss);
+      } catch (e) {
+        throw new UsageError(`cannot write ${slash(layoutOut)}: ${e.code === 'EISDIR' ? 'it is a directory' : e.message}`, false);
+      }
+    }
   }
   const m = r.math;
   warn(`luccet build: ${out ? `wrote ${slash(out)}` : 'wrote the page'}; ${plural(m.total, 'formula')}`);
   const json = { file: shown, out: out ? slash(out) : null, math: { total: m.total }, warnings, diagnostics: diagnostics.map((d) => ({ file: shown, ...d, message: clean(d.message), ...(d.hint ? { hint: clean(d.hint) } : {}) })) };
+  if (layoutOut && r.layoutCss) json.layout = slash(layoutOut);
   if (!out) json.html = r.html;
   return json;
 }

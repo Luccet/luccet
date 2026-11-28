@@ -438,6 +438,24 @@ test('limits: a copied formula keeps its MathML only when its TeX fits in the ti
   eq(clipped.includes(`<a class="t-ref" href="#h">${prefix}x&lt;…</a>`), true, 'the reference shows the clipped TeX as text');
 });
 
+test('compile: returns HTML and ordered diagnostics from one parse, transform and emit', () => {
+  const source = '## Kernel\n\nSee @missing.\n';
+  const result = luccet.compile(source, { positions: false });
+  eq(result.html, luccet.toHTML(source, { positions: false }), 'HTML parity with toHTML');
+  eq(result.diagnostics, luccet.check(source), 'diagnostic parity with check');
+  eq(result.ast.children[0].attributes.id, 'kernel', 'the transformed tree');
+
+  let calls = 0;
+  withTransforms([['compile-once', () => calls++, { before: 'ids' }]], () => {
+    luccet.compile('x\n');
+    eq(calls, 1, 'a registered transform runs once');
+  });
+
+  const limited = luccet.compile(`${'x'.repeat(5000)}\n`, { maxOutput: 1000 });
+  eq(limited.html.length, 1000, 'the emitter output budget');
+  eq(limited.diagnostics.map((d) => d.code), ['output.limit'], 'the emission diagnostic is returned');
+});
+
 // The emitter has an output budget, 64 M characters unless maxOutput says
 // otherwise: past it the HTML stops and the tree carries output.limit.
 test('emit: opts.strings overrides the emitter\'s words, whatever the language', () => {

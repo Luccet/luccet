@@ -534,7 +534,7 @@ The node types and their fields are on [The AST](api.html#ast).
 
 :::syntax[luccet build]
 ```sh
-luccet build FILE… [-o OUT] [--json] [--no-scripts]
+luccet build FILE… [-o OUT] [--json] [--csp] [--no-scripts]
 ```
 :::
 
@@ -542,6 +542,7 @@ luccet build FILE… [-o OUT] [--json] [--no-scripts]
 |---|---|
 | `-o OUT`, `--output=OUT` | Where to write the page. Without it, or with `-o -`, the page goes to stdout. When `OUT` ends with `/`, or is an existing folder, the page is written into that folder under the note's file name, and the folder is created if needed. Any other `OUT` is the page's file name, and missing folders on its path are created. `OUT` may not be the note itself. |
 | `--json` | Prints one JSON object on stdout instead of the page: see [--json](#build-json). |
+| `--csp` | Writes engine-generated table alignment, grid columns and code line numbering to a sibling `OUT.luccet-layout.css`, and links `luccet.css` instead of inlining it. Requires `-o OUT`; publish both CSS files. |
 | `--no-scripts` | Builds without running the note's head scripts and add-ons ([Running a note's code](#sandbox)): the page still loads `luccet.js`, but the note's own vocabulary is not applied to the pre-rendered HTML. |
 
 ```sh
@@ -582,7 +583,7 @@ luccet build: wrote dist/maps.html; 2 formulas
 
 ### --json {#build-json}
 
-`--json` prints one object on stdout, and an array of them, one per note, for several notes: `file`, `out` (the page's path, or `null` without `-o`), `math` (`total`, the number of formulas), `warnings` (the `luccet build:` notes, as strings), `diagnostics` (the note's, as [`luccet check --json`](#check-json) gives them, a formula's [`tex.*`](diagnostics.html#tex) among them), and, without `-o`, `html`, the page itself. With `-o` the page is written as usual. The lines still go to stderr, so a tool reads one JSON document and a person still sees what happened:
+`--json` prints one object on stdout, and an array of them, one per note, for several notes: `file`, `out` (the page's path, or `null` without `-o`), `math` (`total`, the number of formulas), `warnings` (the `luccet build:` notes, as strings), `diagnostics` (the note's, as [`luccet check --json`](#check-json) gives them, a formula's [`tex.*`](diagnostics.html#tex) among them), and, without `-o`, `html`, the page itself. With `--csp`, `layout` gives the sibling stylesheet path when the page needed generated layout rules. With `-o` the page is written as usual. The lines still go to stderr, so a tool reads one JSON document and a person still sees what happened:
 
 ```sh
 $ luccet build notes/maps.html --json | jq '{out, math, warnings, diagnostics: (.diagnostics | length)}'
@@ -651,7 +652,7 @@ The engine writes each formula as MathML, so a built page holds its math like th
   ```sh
   $ luccet build notes/maps.html --katex
   luccet build: --katex is gone: since 2.0 every formula is MathML, written by the engine, with nothing to pre-render
-  usage: luccet build FILE… [-o OUT] [--json] [--no-scripts]
+  usage: luccet build FILE… [-o OUT] [--json] [--csp] [--no-scripts]
   ```
 - **`data-katex`** on the tag is not read since 2.0; the build says so with a warning:
 
