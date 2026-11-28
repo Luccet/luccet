@@ -211,10 +211,15 @@ const NOTIFICATIONS = {
   'textDocument/didSave': () => refresh(null),
   'workspace/didChangeWatchedFiles': didChangeWatchedFiles,
   'workspace/didChangeWorkspaceFolders': didChangeWorkspaceFolders,
-  'workspace/didRenameFiles': () => refresh(null),
-  'workspace/didCreateFiles': () => refresh(null),
-  'workspace/didDeleteFiles': () => refresh(null),
+  'workspace/didRenameFiles': refreshWorkspaceFiles,
+  'workspace/didCreateFiles': refreshWorkspaceFiles,
+  'workspace/didDeleteFiles': refreshWorkspaceFiles,
 };
+
+function refreshWorkspaceFiles() {
+  workspaceDirectories.clear();
+  refresh(null);
+}
 
 function exit() {
   const code = phase === 'down' ? 0 : 1;
@@ -262,6 +267,7 @@ function didChangeWorkspaceFolders({ event }) {
   const list = (k) => (Array.isArray(event[k]) ? event[k].map((f) => f && fileOf(f.uri)).filter(Boolean) : []);
   const gone = new Set(list('removed'));
   roots = [...roots.filter((r) => !gone.has(r)), ...list('added').filter((r) => !roots.includes(r))];
+  workspaceDirectories.clear();
   updateProjects();
   refresh(null);
 }
@@ -270,6 +276,7 @@ function didChangeWorkspaceFolders({ event }) {
 // and a note that loads the file as a head script or an add-on is analysed
 // again, so an add-on edited on disk takes effect at once.
 function didChangeWatchedFiles({ changes }) {
+  if (Array.isArray(changes) && changes.some((c) => c && (c.type === 1 || c.type === 3))) workspaceDirectories.clear();
   const changed = new Set((Array.isArray(changes) ? changes : []).map((c) => c && fileOf(c.uri)).filter(Boolean));
   for (const d of docs.values()) if (d.a && Array.isArray(d.a.files) && d.a.files.some((f) => changed.has(f)) && !d.timer) analyse(d);
   refresh(null);
@@ -630,13 +637,117 @@ const overlaps = (a, b) => !(before(a.end, b.start) && !same(a.end, b.start)) &&
 const before = (p, q) => p.line < q.line || (p.line === q.line && p.character <= q.character);
 const same = (p, q) => p.line === q.line && p.character === q.character;
 
-// A note's lines and outline, made once per analysis: workspace/symbol asks
-// of every note in the workspace on every request.
-const digests = new WeakMap(); // analysis -> {lines, outline}
-function digest(a) {
-  let d = digests.get(a);
-  if (!d) digests.set(a, (d = { lines: a.note.split('\n'), outline: luccet.outline(a.ast) }));
-  return d;
+// Workspace records outlive cli/links.js's 512 parsed-note entries. Keep
+// only symbol fields and resolved-link inputs, not analyses or syntax trees.
+const workspaceEntries = new Map(); // file -> {stamp, symbols, links}
+const workspaceLinks = new Map(); // fragment -> [{file, url, range}]
+const workspaceDirectories = new Map(); // dir -> {stamp, entries}
+
+function directoryEntries(dir, visited) {
+  visited.add(dir);
+  const stat = fs.statSync(dir);
+  const stamp = `${stat.mtimeMs} ${stat.size}`;
+  const hit = workspaceDirectories.get(dir);
+  if (hit && hit.stamp === stamp) return hit.entries;
+  const entries = fs
+    .readdirSync(dir, { withFileTypes: true })
+    .map((entry) => ({ name: entry.name, type: entry.isDirectory() ? 'directory' : entry.isFile() ? 'file' : entry.isSymbolicLink() ? 'link' : 'other' }))
+    .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+  workspaceDirectories.set(dir, { stamp, entries });
+  return entries;
+}
+
+function htmlFiles(dir, files, visited) {
+  for (const entry of directoryEntries(dir, visited)) {
+    if (entry.name.startsWith('.') || entry.name === 'node_modules') continue;
+    const file = path.join(dir, entry.name);
+    if (entry.type === 'directory') htmlFiles(file, files, visited);
+    else if (/\.html?$/i.test(entry.name)) {
+      if (entry.type === 'file') files.add(path.resolve(file));
+      else if (entry.type === 'link') {
+        try {
+          if (fs.statSync(file).isFile()) files.add(path.resolve(file));
+        } catch {}
+      }
+    }
+  }
+}
+
+function removeOldDirectories(visited) {
+  for (const dir of workspaceDirectories.keys()) if (!visited.has(dir)) workspaceDirectories.delete(dir);
+}
+
+function updateWorkspaceEntry(file) {
+  const stamp = targets.source(file).stamp;
+  const entry = workspaceEntries.get(file);
+  if (entry && entry.stamp === stamp) return entry;
+  const { a } = targets.parsed(file);
+  rememberWorkspaceEntry(file, stamp, a);
+  return workspaceEntries.get(file);
+}
+
+function forgetWorkspaceEntry(file) {
+  const previous = workspaceEntries.get(file);
+  if (!previous) return;
+  for (const link of previous.links) {
+    const list = workspaceLinks.get(link.fragment);
+    if (!list) continue;
+    const i = list.indexOf(link);
+    if (i >= 0) list.splice(i, 1);
+    if (!list.length) workspaceLinks.delete(link.fragment);
+  }
+  workspaceEntries.delete(file);
+}
+
+function rememberWorkspaceEntry(file, stamp, a) {
+  forgetWorkspaceEntry(file);
+  const symbols = [];
+  const linksForFile = [];
+  if (a) {
+    const lines = a.note.split('\n');
+    const outline = luccet.outline(a.ast);
+    const add = (kind, name, id, line, endLine) => {
+      const last = endLine || line;
+      symbols.push({ kind, name, id, line, endLine: last, endCharacter: (lines[last - 1] || '').length });
+    };
+    for (const h of outline.headings) add('heading', h.text || '(untitled)', h.id, h.line);
+    for (const b of outline.blocks) {
+      if (b.id === undefined && b.title === undefined) continue;
+      add(b.kind, b.id !== undefined ? `${b.title || b.name} #${b.id}` : b.title || b.name, b.id, b.line, b.endLine);
+    }
+    const urls = links.urls(a);
+    for (let order = 0; order < urls.length; order++) {
+      const u = urls[order];
+      if (!u.span || u.own) continue;
+      const parsed = links.parse(u.url);
+      if (!parsed || !parsed.path || !parsed.frag) continue;
+      const span = links.fragmentSpan(a, u);
+      if (span) linksForFile.push({ file, fragment: parsed.frag, url: u.url, order, range: lspRange(links.spanRange(a, span)) });
+    }
+  }
+  workspaceEntries.set(file, { stamp, symbols, links: linksForFile, lineOffset: a ? a.line - 1 : 0 });
+  for (const link of linksForFile) {
+    const list = workspaceLinks.get(link.fragment);
+    if (list) list.push(link);
+    else workspaceLinks.set(link.fragment, [link]);
+  }
+}
+
+// Reconcile on each workspace request. Directory discovery and file stamps
+// keep additions, removals, disk edits and clients without file watching
+// visible; unchanged entries reuse their compact records beyond 512 files.
+function syncWorkspace() {
+  const files = workspaceNotes();
+  const present = new Set(files);
+  targets.during(() => {
+    for (const file of files) updateWorkspaceEntry(file);
+  });
+  pruneWorkspaceEntries(present);
+  return files;
+}
+
+function pruneWorkspaceEntries(present) {
+  for (const file of workspaceEntries.keys()) if (!present.has(file)) forgetWorkspaceEntry(file);
 }
 
 // workspace/symbol: the headings, and the blocks with an id or a title, of
@@ -647,28 +758,33 @@ function workspaceSymbol(params) {
   const q = String(params.query ?? '').toLowerCase();
   const out = [];
   const matches = (name, id) => !q || name.toLowerCase().includes(q) || (id !== undefined && `#${id}`.toLowerCase().includes(q));
+  const files = workspaceNotes();
+  const present = new Set(files);
   targets.during(() => {
-    for (const file of workspaceNotes()) {
-      const { a } = targets.parsed(file);
-      if (!a) continue;
+    for (const file of files) {
+      const entry = updateWorkspaceEntry(file);
       const uri = uriOf(file);
-      const { lines, outline: o } = digest(a);
-      const location = (line, endLine) => ({ uri, range: { start: { line: line + a.line - 1, character: 0 }, end: { line: (endLine || line) + a.line - 1, character: (lines[(endLine || line) - 1] || '').length } } });
       const containerName = shownPath(file);
-      for (const h of o.headings) {
-        if (!matches(h.text, h.id)) continue;
-        out.push({ name: h.text || '(untitled)', kind: SYMBOL.heading, location: location(h.line), containerName });
+      for (const symbol of entry.symbols) {
+        if (!matches(symbol.name, symbol.id)) continue;
+        out.push({
+          name: symbol.name,
+          kind: SYMBOL[symbol.kind],
+          location: {
+            uri,
+            range: {
+              start: { line: symbol.line + entry.lineOffset, character: 0 },
+              end: { line: symbol.endLine + entry.lineOffset, character: symbol.endCharacter },
+            },
+          },
+          containerName,
+        });
         if (out.length === 1000) return;
       }
-      for (const b of o.blocks) {
-        if (b.id === undefined && b.title === undefined) continue;
-        const name = b.title || b.name;
-        if (!matches(name, b.id)) continue;
-        out.push({ name: b.id !== undefined ? `${name} #${b.id}` : name, kind: SYMBOL[b.kind], location: location(b.line, b.endLine), containerName });
-        if (out.length === 1000) return;
-      }
+      if (out.length === 1000) return;
     }
   });
+  pruneWorkspaceEntries(present);
   return out;
 }
 
@@ -777,19 +893,13 @@ const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 // and the open ones: locations of the fragments as written.
 function incoming(file, id) {
   const out = [];
+  const files = syncWorkspace();
+  const order = new Map(files.map((source, i) => [source, i]));
+  const candidates = [...(workspaceLinks.get(id) || [])].sort((a, b) => order.get(a.file) - order.get(b.file) || a.order - b.order);
   targets.during(() => {
-    for (const f of workspaceNotes()) {
-      const { a } = targets.parsed(f);
-      if (!a) continue;
-      for (const u of links.urls(a)) {
-        if (!u.span || u.own) continue;
-        const r = links.parse(u.url);
-        if (!r || !r.path || r.frag !== id) continue;
-        const to = links.resolve(f, u.url, targets);
-        if (!to || to.dest !== file) continue;
-        const span = links.fragmentSpan(a, u);
-        if (span) out.push({ uri: uriOf(f), range: lspRange(links.spanRange(a, span)) });
-      }
+    for (const link of candidates) {
+      const to = links.resolve(link.file, link.url, targets);
+      if (to && to.dest === file) out.push({ uri: uriOf(link.file), range: link.range });
     }
   });
   return out;
@@ -799,14 +909,16 @@ function incoming(file, id) {
 // folders, and every open document with a file. `more` adds folders.
 function workspaceNotes(more = []) {
   const files = new Set();
+  const visited = new Set();
   for (const d of docs.values()) if (d.file) files.add(d.file);
   for (const dir of new Set([...roots, ...more])) {
     try {
-      for (const f of note.htmlFiles(dir)) files.add(path.resolve(f));
+      htmlFiles(dir, files, visited);
     } catch (e) {
       log(`reading ${dir}: ${e.message}`);
     }
   }
+  removeOldDirectories(visited);
   return files;
 }
 
