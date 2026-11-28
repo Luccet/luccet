@@ -894,7 +894,7 @@ const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 function incoming(file, id) {
   const out = [];
   const files = syncWorkspace();
-  const order = new Map(files.map((source, i) => [source, i]));
+  const order = new Map([...files].map((source, i) => [source, i]));
   const candidates = [...(workspaceLinks.get(id) || [])].sort((a, b) => order.get(a.file) - order.get(b.file) || a.order - b.order);
   targets.during(() => {
     for (const link of candidates) {
