@@ -954,9 +954,9 @@ check('willRenameFiles: luccet mv’s edits, for the files where they are; the w
 // analysis, so a second request over notes that have not changed makes
 // neither again. A preload counts the server's calls of luccet.visit (urls()
 // walks the tree) and luccet.outline, in a file, written before the response.
-check("workspace: a second references or workspace/symbol request makes no unchanged note's URLs or outline again; an edited note's are made anew", async () => {
+check("workspace: symbol and incoming-link records stay warm beyond 512 notes and refresh for an edited open note", async () => {
   const W = path.join(DIR, 'kept');
-  const N = 6;
+  const N = 640;
   const text = (i, more = '') => `<script src="luccet.js"></script>\n# Note ${i} {#n${i}}\n\nSee [zero](n0.html#n0) and [next](n${(i + 1) % N}.html).${more}\n`;
   fs.mkdirSync(W, { recursive: true });
   fs.writeFileSync(path.join(W, 'luccet.js'), '');
@@ -1009,8 +1009,9 @@ check("workspace: a second references or workspace/symbol request makes no uncha
   assert.strictEqual((await refs()).length, N + 2, 'the two new links to #n0');
   const after = calls();
   assert.strictEqual(after.visit - was.visit, one, "references after the edit: the edited note's URLs alone");
+  assert.strictEqual(after.outline - was.outline, 1, "references refresh the edited note's compact workspace record");
   assert.strictEqual((await symbols()).length, N);
-  assert.strictEqual(calls().outline - after.outline, 1, "workspace/symbol after the edit: the edited note's outline alone");
+  assert.strictEqual(calls().outline, after.outline, "workspace/symbol reuses the refreshed record");
   w.proc.kill();
 });
 
@@ -1186,6 +1187,51 @@ check('workspace/symbol: headings and blocks with an id or a title, across the w
   const r = (await w.call('workspace/symbol', { query: 'outside' }))[0];
   assert.strictEqual(r.location.uri, o.uri);
   w.proc.kill();
+});
+
+check('workspace folder changes update the project used for script discovery', async () => {
+  const project = path.join(DIR, 'workspace-library');
+  const sub = path.join(project, 'notes');
+  fs.mkdirSync(sub, { recursive: true });
+  fs.writeFileSync(path.join(project, 'vocab.js'), '// local vocabulary');
+  const folder = { uri: pathToFileURL(sub).href, name: 'notes' };
+  const text = '<script src="../luccet.js" data-use="/vocab.js"></script>\n# Note\n';
+  const w = new Client();
+  try {
+    await w.call('initialize', { rootUri: pathToFileURL(project).href, initializationOptions: { noScripts: true } });
+    const d = await w.open(path.join(sub, 'note.html'), text);
+    const missing = (list) => list.some((x) => x.code === 'addon.failed');
+    assert.ok(!missing(d.diagnostics));
+    w.notify('workspace/didChangeWorkspaceFolders', { event: { added: [folder], removed: [] } });
+    assert.ok(missing((await w.published(d.uri)).diagnostics), 'the nested workspace has its own site root');
+    w.notify('workspace/didChangeWorkspaceFolders', { event: { added: [], removed: [folder] } });
+    assert.ok(!missing((await w.published(d.uri)).diagnostics), 'the parent workspace supplies the vocabulary again');
+  } finally {
+    w.proc.kill();
+  }
+});
+
+check('workspace/symbol stops at 1000 headings or blocks in workspace order', async () => {
+  const folder = path.join(DIR, 'symbol-limit');
+  fs.mkdirSync(folder);
+  const header = '<script src="luccet.js"></script>\n';
+  const headings = Array.from({ length: 1005 }, (_, i) => `# Section ${i}\n`);
+  fs.writeFileSync(path.join(folder, 'a.html'), header + headings.join(''));
+  fs.writeFileSync(path.join(folder, 'b.html'), header + ':::note{#first}\nx\n:::\n:::note{#second}\ny\n:::\n');
+  const w = new Client();
+  try {
+    await w.call('initialize', { rootUri: pathToFileURL(folder).href, capabilities: {} });
+    const symbols = () => w.call('workspace/symbol', { query: '' });
+    const one = await symbols();
+    assert.strictEqual(one.length, 1000);
+    assert.strictEqual(one[999].name, 'Section 999');
+    fs.writeFileSync(path.join(folder, 'a.html'), header + headings.slice(0, 999).join(''));
+    const two = await symbols();
+    assert.strictEqual(two.length, 1000);
+    assert.strictEqual(two[999].name, 'note #first');
+  } finally {
+    w.proc.kill();
+  }
 });
 
 check('initializationOptions.noScripts: a note’s own code is not run', async () => {

@@ -38,7 +38,7 @@ The package is not on the npm registry, and `npx luccet` looks there for a packa
 
 ```sh
 $ luccet --version
-2.1.0
+2.1.1
 $ luccet bogus
 luccet: unknown command "bogus"
 usage: luccet COMMAND …
@@ -121,7 +121,8 @@ How the sandbox behaves:
 
 - **Browser globals** (`document`, `customElements`, `HTMLElement`, `location`, `fetch` …) exist but do nothing. So an add-on that defines a custom element or adds a listener while it loads still reaches its `luccet.block` calls.
 - **Output.** An add-on's `console` writes to stderr. stdout carries only the command's output: JSON for `luccet parse` and `luccet check --json`, the protocol for `luccet lsp`.
-- **Paths.** A relative URL is resolved from the note's folder. A root-relative URL (`/lib/theorems.js`) is resolved against the note's project root: the folder of the `luccet.js` its tag names, when that is a relative path (where a static host would serve it from); otherwise the repository the note is in; otherwise the note's own folder. A path that leaves that root, by `..` or as a root-relative URL to a folder above it, is not read and is reported as `addon.failed`, so a note cannot make the tools read a file outside its project and run it as code.
+- **Project folders.** The command line uses the input’s Git repository. For inputs outside Git, it uses the working directory when it contains the input and is below the filesystem root. Otherwise it uses the directory you named, or the parent of a named file. The language server uses the most specific workspace folder. For a file opened on its own, it uses the file’s repository or parent directory. Following a link into another project does not authorize loading its script files.
+- **Script paths.** A relative URL resolves from the note’s folder. For a relative engine URL inside the project, the engine’s folder is the site root. Other engine URLs use the project folder as the site root. A root-relative URL such as `/lib/theorems.js` resolves from that site root. Both the path and its filesystem target must stay inside the site and the project. An in-site symbolic link or directory junction can name a shared library. The tools report a refused head script as `head.script` and a refused add-on as `addon.failed`. With `--no-scripts` or the editor’s `noScripts`, they still check paths and report missing files without reading script contents.
 - **Time.** A note's scripts and transforms together may run for 2 seconds, with the parse the sandbox makes between them when the code adds a transform or a label function; still running then, they are stopped and the note gets an [`addon.failed`](diagnostics.html#addon-failed) error that says whether the scripts, the parse or the transforms took the time.
 
 What cannot be loaded is reported, and the note is still checked without it:
@@ -533,7 +534,7 @@ The node types and their fields are on [The AST](api.html#ast).
 
 :::syntax[luccet build]
 ```sh
-luccet build FILE… [-o OUT] [--json] [--no-scripts]
+luccet build FILE… [-o OUT] [--json] [--csp] [--no-scripts]
 ```
 :::
 
@@ -541,6 +542,7 @@ luccet build FILE… [-o OUT] [--json] [--no-scripts]
 |---|---|
 | `-o OUT`, `--output=OUT` | Where to write the page. Without it, or with `-o -`, the page goes to stdout. When `OUT` ends with `/`, or is an existing folder, the page is written into that folder under the note's file name, and the folder is created if needed. Any other `OUT` is the page's file name, and missing folders on its path are created. `OUT` may not be the note itself. |
 | `--json` | Prints one JSON object on stdout instead of the page: see [--json](#build-json). |
+| `--csp` | Writes engine-generated table alignment, grid columns and code line numbering to a sibling `OUT.luccet-layout.css`, and links `luccet.css` instead of inlining it. Requires `-o OUT`; publish both CSS files. |
 | `--no-scripts` | Builds without running the note's head scripts and add-ons ([Running a note's code](#sandbox)): the page still loads `luccet.js`, but the note's own vocabulary is not applied to the pre-rendered HTML. |
 
 ```sh
@@ -581,7 +583,7 @@ luccet build: wrote dist/maps.html; 2 formulas
 
 ### --json {#build-json}
 
-`--json` prints one object on stdout, and an array of them, one per note, for several notes: `file`, `out` (the page's path, or `null` without `-o`), `math` (`total`, the number of formulas), `warnings` (the `luccet build:` notes, as strings), `diagnostics` (the note's, as [`luccet check --json`](#check-json) gives them, a formula's [`tex.*`](diagnostics.html#tex) among them), and, without `-o`, `html`, the page itself. With `-o` the page is written as usual. The lines still go to stderr, so a tool reads one JSON document and a person still sees what happened:
+`--json` prints one object on stdout, and an array of them, one per note, for several notes: `file`, `out` (the page's path, or `null` without `-o`), `math` (`total`, the number of formulas), `warnings` (the `luccet build:` notes, as strings), `diagnostics` (the note's, as [`luccet check --json`](#check-json) gives them, a formula's [`tex.*`](diagnostics.html#tex) among them), and, without `-o`, `html`, the page itself. With `--csp`, `layout` gives the sibling stylesheet path when the page needed generated layout rules. With `-o` the page is written as usual. The lines still go to stderr, so a tool reads one JSON document and a person still sees what happened:
 
 ```sh
 $ luccet build notes/maps.html --json | jq '{out, math, warnings, diagnostics: (.diagnostics | length)}'
@@ -650,7 +652,7 @@ The engine writes each formula as MathML, so a built page holds its math like th
   ```sh
   $ luccet build notes/maps.html --katex
   luccet build: --katex is gone: since 2.0 every formula is MathML, written by the engine, with nothing to pre-render
-  usage: luccet build FILE… [-o OUT] [--json] [--no-scripts]
+  usage: luccet build FILE… [-o OUT] [--json] [--csp] [--no-scripts]
   ```
 - **`data-katex`** on the tag is not read since 2.0; the build says so with a warning:
 
@@ -808,7 +810,7 @@ Each hit is two lines: `FILE:LINE:` the entry's label and title, with its id in 
 | `PATH…` | Files and folders; the current folder when none is given. A folder is searched for notes as [luccet check](#check-folders) does. |
 | `--limit=N` | At most N results (20), or `all`. |
 | `--json` | Prints one JSON array of the hits instead: `file`, `line`, `endLine`, `id`, `kind`, `label`, `title`, `page` (the note's title), `score`, `snippet` and `marks` (the matching words' ranges in it). [luccet.nvim](#neovim)'s `:LuccetSearch` reads this into the quickfix list. |
-| `--index=FILE` | Searches the `search.json` that [luccet index](#index) wrote instead of reading the notes: the same hits, from one file, no note read, so it also shows what a published site's search box finds. Takes no `PATH`: the index names the notes, and they print relative to the current folder. The file must be of the index format this version reads (its `format`, [`luccet.search.format`](api.html#search)), whatever version wrote it; one of another format, or with none (written before 1.0), is refused, with the version that wrote it: run `luccet index` again. |
+| `--index=FILE` | Searches the `search.json` that [luccet index](#index) wrote instead of reading the notes: the same hits, from one file, no note read, so it also shows what a published site's search box finds. Takes no `PATH`: the index names the notes, and they print relative to the current folder. The file must be of the index format this version reads (its `format`, [`luccet.search.format`](api.html#search)), whatever version wrote it; one of another format, or with none (written before 1.0), is refused, with the version that wrote it: run `luccet index` again. An inconsistent catalogue exits with status 2 before the first result. The message names the file and invalid field so you can rebuild it with `luccet index`. |
 | `--no-scripts` | Searches without running the notes' head scripts and add-ons ([Running a note's code](#sandbox)): their vocabulary is unknown, so blocks declared there keep no label. |
 
 The notes are parsed with their own vocabulary, as `luccet check` parses them ([Vocabulary under Node](#vocabulary)), so a hit in `:::exercise[10.3]{#ex-10-3}` reads "Exercise 10.3". A remote add-on is not loaded; a note whose vocabulary lives only on a CDN is still searched, with its blocks' names for labels. The ranking is [`luccet.search`](api.html#search)'s: a word in a heading or a block's title weighs more than one in the text.
@@ -847,7 +849,7 @@ $ echo $?
 
 ```json
 {
-  "luccet": "2.1.0",
+  "luccet": "2.1.1",
   "format": 1,
   "notes": [
     {
@@ -994,7 +996,7 @@ $$ {#eq}
       }
     }
   },
-  "serverInfo": { "name": "luccet", "version": "2.1.0" }
+  "serverInfo": { "name": "luccet", "version": "2.1.1" }
 }
 ```
 

@@ -320,6 +320,17 @@ test('index: a link before any heading is from null, one in a block with an id i
   eq(JSON.parse(read('il/notes.json')).notes[0].links, [{ url: 'b.html', fragment: null, line: 2, from: null }, { url: 'b.html', fragment: 'part 2', line: 7, from: 'n1' }], 'from, line and fragment');
 });
 
+test('search --index: an invalid posting is refused even when the query misses that term', () => {
+  const entries = [{ url: 'page.html', kind: 'page', text: 'winter', title: '', label: '' }];
+  const catalogue = { format: 1, ...luccet.search.index(entries) };
+  catalogue.terms.winter = [[1, 1]];
+  write('inconsistent.json', JSON.stringify(catalogue), { luccet: false });
+  const r = run(['search', 'summer', '--index=inconsistent.json', '--json']);
+  exits(r, 2, 'invalid index');
+  eq(r.out, '', 'no partial JSON results');
+  ok(/inconsistent\.json.*terms.*winter.*run luccet index again/.test(r.err), r.err);
+});
+
 test('index: notes.json and search.json, paths relative to -o, titles, descriptions and dates from the head and :::meta, links to notes in the catalogue, noindex left out; --check; search --index', () => {
   write('i/a.html', `${FIRST}<title>A note</title><meta name="description" content="About A &amp; B"><script src="luccet.js"></script>\n:::meta\ndate: 2026-01-02\n:::\n\n# Alpha {#alpha}\n\nSee [b](sub/b.html), [c](c.html#secret), [the readme](README.md), [b again](sub/b.html?x) and [nowhere](https://example.com/x.html).\n\n:::note[I.1]{#ex-1}\nProve Pythagoras theorem.\n:::\n`);
   write('i/sub/b.html', `${FIRST}<script src="../luccet.js"></script>\n:::meta\ntitle: Bee\ndescription: From meta\n:::\n\n# Bee\n\nBack to [a](../a.html).\n`);
@@ -598,6 +609,51 @@ test('check: head scripts and add-ons are read inside the project only; a root-r
   ok(/the head script \.\.\/\.\.\/head2\.js is outside the project \(.*pr[\\/]site\), so it is not run/.test(m.out + m.err), `the head script refused: ${m.out}${m.err}`);
 });
 
+test('script discovery checks local dependencies without reading their contents when scripts are disabled', async () => {
+  const { analyse, analyseAsync } = require('../cli/note');
+  const file = at('discovery', 'note.html');
+  write('discovery/lib.js', '// vocabulary', { luccet: false });
+  const source = '<script src="lib.js"></script><script src="luccet.js" data-use="lib.js"></script>\n:::use\nlib.js\nmissing.js\n:::\n';
+  const readFile = fs.readFileSync;
+  let reads = 0;
+  fs.readFileSync = function (...args) {
+    reads++;
+    return readFile.apply(this, args);
+  };
+  try {
+    for (const run of [analyse, analyseAsync]) {
+      const a = await run(source, file, { noScripts: true });
+      eq(a.diagnostics.map((d) => [d.code, d.filePosition.start.line]), [['addon.failed', 4]], 'missing entry at its line');
+      ok(a.files.includes(at('discovery', 'lib.js')), 'dependency recorded');
+    }
+  } finally {
+    fs.readFileSync = readFile;
+  }
+  eq(reads, 0, 'script reads');
+});
+
+test('script discovery resolves site URLs and checks directory links against the selected project', () => {
+  const { collect } = require('../cli/note');
+  const project = at('script-project');
+  const site = path.join(project, 'site');
+  const dir = path.join(site, 'notes');
+  fs.mkdirSync(dir, { recursive: true });
+  write('script-project/site/lib/entry.js', '// local vocabulary', { luccet: false });
+  fs.mkdirSync(at('other-library'));
+  for (const [link, target] of [['alias', path.join(site, 'lib')], ['other', at('other-library')]]) {
+    fs.symlinkSync(target, path.join(site, link), process.platform === 'win32' ? 'junction' : 'dir');
+  }
+  const tag = '<script src="../luccet.js" data-use="/alias/entry.js"></script>';
+  const result = collect(tag, dir, '', '', { projectRoot: project });
+  eq(result.addons.map((a) => a.code), ['// local vocabulary'], 'allowed shared dependency');
+  ok(result.files.includes(fs.realpathSync.native(path.join(site, 'lib', 'entry.js'))), 'canonical target watched');
+  const source = ':::use\n/other\n:::\n';
+  const blocked = collect(tag, dir, '<script src="/other"></script>', source, { projectRoot: project, noScripts: true });
+  eq(blocked.problems.map((p) => [p.url, p.message.includes('outside the project')]), [['/other', true], ['/other', true]], 'head and use share the physical site boundary');
+  const sharedEngine = collect('<script src="../../../luccet.js" data-use="/site/lib/entry.js"></script>', dir, '', '', { projectRoot: project });
+  eq(sharedEngine.addons.map((a) => a.code), ['// local vocabulary'], 'an engine elsewhere keeps root-relative URLs inside the selected project');
+});
+
 // Where the blocking bridge cannot read the child's pipe (Windows, and here
 // LUCCET_SANDBOX_ONESHOT=1), a worker thread drives one child for the run. A
 // preload, in every thread, counts the sandbox children the command starts.
@@ -768,6 +824,22 @@ test('build --json, mv --json, index --json: one object on stdout, the lines on 
   exits(r, 1, 'index --check --json, stale');
   j = JSON.parse(r.out);
   eq([j.wrote, j.stale], [false, ['j/idx/search.json']], 'the stale file named');
+});
+
+test('build --csp writes external engine layout with deterministic classes and no generated style attributes', () => {
+  write('csp/n.html', `${FIRST}<script src="luccet.js"></script>\n\n| left | right |\n|:--|--:|\n| a | b |\n\n::::row{cols="2 1"}\n:::cell\none\n:::\n:::cell\ntwo\n:::\n::::\n\n\`\`\`js {lines start=10}\na\nb\n\`\`\`\n`);
+  const r = run(['build', 'csp/n.html', '-o', 'csp/out/n.html', '--csp']);
+  exits(r, 0, 'build --csp');
+  const html = read('csp/out/n.html');
+  const css = read('csp/out/n.html.luccet-layout.css');
+  ok(/<link rel="stylesheet" href="luccet\.css">/.test(html), 'base stylesheet is external');
+  ok(/<link rel="stylesheet" href="n\.html\.luccet-layout\.css">/.test(html), 'layout stylesheet is linked next to the page');
+  ok(!/<style\b/.test(html) && !/\sstyle="/.test(html), 'engine output has no inline stylesheet or style attributes');
+  ok(css.includes('text-align:right') && css.includes('--t-cols:minmax(0,2fr) minmax(0,1fr)') && css.includes('--t-start:10'), `table, grid and line-number rules: ${css}`);
+  const repeat = run(['build', 'csp/n.html', '-o', 'csp/out/n.html', '--csp']);
+  exits(repeat, 0, 'repeat --csp build');
+  ok(read('csp/out/n.html.luccet-layout.css') === css, 'deterministic stylesheet content');
+  exits(run(['build', 'csp/n.html', '--csp']), 2, '--csp requires output');
 });
 
 test('index: glossary.json holds the terms the notes define, by key then note, at file lines, with their definitions; a term defined twice and a :term no note defines are said on stderr; --check counts the file', () => {

@@ -266,7 +266,7 @@ Without `--dry-run`, the first line reads `moved …` and the summary drops "a d
 ## luccet build, luccet parse
 
 ```sh
-luccet build FILE… [-o OUT] [--json]
+luccet build FILE… [-o OUT] [--json] [--csp]
 ```
 
 Writes a static page holding the HTML the browser would mount, plus `:::meta` written into the head. Several FILEs, or a folder, need `-o DIR/` and build in one process: a folder's notes keep their paths under `DIR`. The page still loads `luccet.js` for behaviours, the panel, copy and print. Its tag gets `data-built`, so it is **not a note**: never edit it; edit the note and rebuild.

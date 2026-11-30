@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// luccet.js 2.1.0: built from src/ by tools/concat.js. Edit the sources, not this file.
+// luccet.js 2.1.1: built from src/ by tools/concat.js. Edit the sources, not this file.
 //# allFunctionsCalledOnLoad
 (function (global) {
   'use strict';
@@ -3334,14 +3334,14 @@ function records(ast, { url = '', title: pageTitle = '' } = {}) {
     const s = plain(c).trim();
     if (s) current.text.push(s);
   }
-  // A heading's section ends where the next entry at the top level starts.
-  for (let i = 0; i < out.length; i++) {
-    if (out[i].kind === 'heading' && out[i].endLine === undefined) {
-      const next = out.slice(i + 1).find((r) => r.kind === 'heading' && r.line !== undefined);
-      out[i].endLine = next ? next.line - 1 : endLineOf(ast);
+  // A section ends just before the next heading with a known line.
+  let sectionEnd = endLineOf(ast);
+  for (let i = out.length - 1; i >= 0; i--) {
+    const r = out[i];
+    if (r.kind === 'heading') {
+      if (r.endLine === undefined) r.endLine = sectionEnd;
+      if (r.line !== undefined) sectionEnd = r.line - 1;
     }
-  }
-  for (const r of out) {
     r.text = r.text.join('\n');
     if (r.endLine === undefined) delete r.endLine;
     if (r.line === undefined) delete r.line;
@@ -3437,6 +3437,83 @@ function index(entries) {
   return { entries, terms, lengths, avg };
 }
 
+// readIndex(value) accepts a parsed search.json and returns it by reference.
+// Validate at the reader boundary so repeated queries use the same postings.
+const isRecord = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
+const positiveInteger = (value) => Number.isSafeInteger(value) && value > 0;
+function invalid(field, reason) {
+  throw new TypeError(`${field} ${reason}`);
+}
+
+function readIndex(data) {
+  if (!isRecord(data) || (data.format === undefined && !Array.isArray(data.entries))) {
+    throw new TypeError('data is not a search index written by luccet index');
+  }
+  if (data.format !== FORMAT) throw new RangeError(`unsupported search index format (expected ${FORMAT})`);
+  const { notes, entries, terms, lengths, avg } = data;
+  if (!Array.isArray(entries)) invalid('entries', 'must be an array');
+  if (!isRecord(terms)) invalid('terms', 'must be an object of posting lists');
+  if (!Array.isArray(lengths) || lengths.length !== entries.length) invalid('lengths', 'must have one token count per entry');
+
+  const urls = new Set();
+  if (notes !== undefined) {
+    if (!Array.isArray(notes)) invalid('notes', 'must be an array');
+    for (let i = 0; i < notes.length; i++) {
+      const note = notes[i];
+      if (!isRecord(note) || typeof note.url !== 'string' || typeof note.title !== 'string') invalid(`notes[${i}]`, 'must have a string url and title');
+      urls.add(note.url);
+    }
+  }
+
+  let total = 0;
+  for (let i = 0; i < entries.length; i++) {
+    const entry = entries[i];
+    if (!isRecord(entry)) invalid(`entries[${i}]`, 'must be an object');
+    for (const k of ['url', 'kind', 'text']) {
+      if (typeof entry[k] !== 'string') invalid(`entries[${i}].${k}`, 'must be a string');
+    }
+    for (const k of ['id', 'label', 'title']) {
+      if (entry[k] !== undefined && typeof entry[k] !== 'string') invalid(`entries[${i}].${k}`, 'must be a string');
+    }
+    for (const k of ['line', 'endLine']) {
+      if (entry[k] !== undefined && !positiveInteger(entry[k])) invalid(`entries[${i}].${k}`, 'must be a positive line number');
+    }
+    if (entry.endLine < entry.line) invalid(`entries[${i}].endLine`, 'precedes its starting line');
+    if (notes !== undefined && !urls.has(entry.url)) invalid(`entries[${i}].url`, 'must name a note in notes');
+    if (!Number.isSafeInteger(lengths[i]) || lengths[i] < 0) invalid(`lengths[${i}]`, 'must be a nonnegative integer');
+    total += lengths[i];
+  }
+  if (!Number.isSafeInteger(total)) invalid('lengths', 'has a total outside the safe integer range');
+  if (avg !== total / (entries.length || 1)) invalid('avg', 'must equal the mean of lengths (zero for an empty index)');
+  checkPostings(terms, lengths);
+  return data;
+}
+
+function checkPostings(terms, lengths) {
+  const weights = new Array(lengths.length).fill(0);
+  const lastTerm = new Array(lengths.length);
+  for (const term of Object.keys(terms)) {
+    const list = terms[term];
+    const field = `terms[${JSON.stringify(term.slice(0, 80))}]`;
+    if (!term || !Array.isArray(list) || !list.length) invalid(field, 'must have a stem and a nonempty posting list');
+    for (let j = 0; j < list.length; j++) {
+      const pair = list[j];
+      if (!Array.isArray(pair) || pair.length !== 2) invalid(`${field}[${j}]`, 'must be [entry number, weight]');
+      const [i, weight] = pair;
+      if (!Number.isSafeInteger(i) || i < 0 || i >= lengths.length) invalid(`${field}[${j}]`, 'names an entry outside entries');
+      if (!positiveInteger(weight)) invalid(`${field}[${j}]`, 'must have a positive integer weight');
+      if (lastTerm[i] === term) invalid(`${field}[${j}]`, 'repeats an entry for this stem');
+      lastTerm[i] = term;
+      weights[i] += weight;
+    }
+  }
+  // Each of an entry's tokens contributes one or three to its total weight.
+  for (let i = 0; i < lengths.length; i++) {
+    const extra = weights[i] - lengths[i];
+    if (!Number.isSafeInteger(weights[i]) || extra < 0 || extra > 2 * lengths[i] || extra % 2 !== 0) invalid(`lengths[${i}]`, 'is inconsistent with its posting weights');
+  }
+}
+
 // query(index, text, {limit}) -> [{entry, score, matched}], best first:
 // BM25, each query word standing for every indexed stem it begins, an exact
 // stem weighing a little more. `matched` lists the stems the hit matched.
@@ -3517,7 +3594,7 @@ function snippet(text, matched, { width = 160 } = {}) {
   return { text: `${pre}${piece}${end < flat.length ? '…' : ''}`, marks };
 }
 
-module.exports = { plain, title, describe, records, fold, stem, tokens, index, query, snippet, format: FORMAT };
+module.exports = { plain, title, describe, records, fold, stem, tokens, index, readIndex, query, snippet, format: FORMAT };
   };
   // ---- src/glossary.js
   defs['glossary'] = function (module, exports, require) {
@@ -6800,7 +6877,10 @@ function copy(nodes, ctx) {
     }
     if (n.type === 'ref') add(out, { type: 'text', value: take(shortText(n, ctx)) });
     else if (n.type === 'text' && !(n.data && n.data.luccet && n.data.luccet.entity)) add(out, { type: 'text', value: take(n.value) });
-    else {
+    else if (n.type === 'inlineMath' && typeof n.value === 'string' && n.value.length > left) {
+      // A partial formula is text. Its cached MathML describes the full TeX.
+      add(out, { type: 'text', value: take(n.value) });
+    } else {
       const c = clone(n);
       if (typeof c.value === 'string') c.value = take(c.value); // code, math
       if (typeof c.alt === 'string') c.alt = take(c.alt); // an image
@@ -7037,7 +7117,7 @@ module.exports = { run, register, names: () => order.slice(), LUCCET_IDS };
 // every host emits the same string from the same tree; the data.luccet fields
 // it reads from the transforms are listed at the top of src/transform.js.
 //
-//   emit(ast, {positions = true, safe = false, cssom = false}) -> HTML string
+//   emit(ast, {positions = true, safe = false, cssom = false, layout}) -> HTML string
 //     positions: `data-pos="line:col"` on math, directive, cell and code
 //                elements, from which the runtime positions its diagnostics;
 //     safe:      html nodes escaped, risky attributes and URLs dropped;
@@ -7046,7 +7126,9 @@ module.exports = { run, register, names: () => order.slice(), LUCCET_IDS };
 //                written as data-t-align and data-t-cols instead of `style`,
 //                for the runtime to apply through the CSSOM, which a strict
 //                CSP allows (presentation() in src/runtime.js). An author's
-//                own `style` stays an attribute.
+//                own `style` stays an attribute;
+//     layout:    the static builder's collector: engine layout is emitted as
+//                deterministic classes for its external stylesheet.
 //
 // The walk is iterative, so a deep tree cannot overflow the call stack: a
 // work stack holds strings, nodes and cursors over child lists. A node's
@@ -7178,6 +7260,7 @@ let work = null; // the stack of pending nodes and strings
 let positions = true;
 let safe = false;
 let cssom = false;
+let layout = null;
 let mathml = true; // opts.math !== 'tex': formulas as MathML
 let say = null; // the emitter's own words, in the note's label language (WORDS)
 let prefix = ''; // opts.idPrefix: before every id and fragment link, so an untrusted root cannot clash with the page's ids
@@ -7349,6 +7432,7 @@ function emit(ast, opts) {
   positions = !opts || opts.positions !== false;
   safe = !!(opts && opts.safe);
   cssom = !!(opts && opts.cssom);
+  layout = opts && opts.layout && typeof opts.layout.add === 'function' ? opts.layout : null;
   mathml = !(opts && opts.math === 'tex');
   say = words((opts && opts.lang) || (ast && ast.data && ast.data.luccet && ast.data.luccet.lang) || '', opts && opts.strings && typeof opts.strings === 'object' ? opts.strings : null);
   prefix = opts && typeof opts.idPrefix === 'string' ? opts.idPrefix : '';
@@ -7546,9 +7630,10 @@ function code(n, a) {
   const wrapLines = !!t.lines || hl !== null || start !== null;
   let data = t.lines ? ' data-lines' : '';
   if (start !== null) data += ` data-start="${start}"`;
-  // The counter's start, for the stylesheet: --t-start in the first
-  // declaration of `style` (the runtime sets it through the CSSOM instead).
-  const startStyle = start !== null && !cssom ? `--t-start:${start}` : null;
+  // The counter's start: --t-start in an inline style, through the CSSOM at
+  // runtime, or on a collected layout class in a static build.
+  const startStyle = start !== null && !cssom && !layout ? `--t-start:${start}` : null;
+  const layoutStart = layout && start !== null ? layout.add('start', String(start)) : '';
   if (t.hl != null) data += ` data-hl="${escValue(String(t.hlText != null ? t.hlText : Array.isArray(t.hl) ? t.hl.join(',') : t.hl))}"`;
   const meta = n.meta != null ? ` data-meta="${escValue(n.meta)}"` : ''; // the rest of the info string, verbatim
   let body = n.value || '';
@@ -7564,9 +7649,9 @@ function code(n, a) {
   if (!titled) {
     const own = a && a.style != null && a.style !== '' && !safe ? String(a.style) : '';
     const style = startStyle ? ` style="${escAttr(own ? `${startStyle};${own}` : startStyle)}"` : '';
-    return void write(`<pre${attrs(a, '', '', ` data-t="code"${data}${style}${meta}${pos(n)}`, startStyle ? 'style' : null, true)}>${pre}\n`);
+    return void write(`<pre${attrs(a, layoutStart, '', ` data-t="code"${data}${style}${meta}${pos(n)}`, startStyle ? 'style' : null, true)}>${pre}\n`);
   }
-  write(`<figure${attrs(a, 't-block code', '', ` data-t="code"${meta}${pos(n)}`, null, true)}><pre${data}${startStyle ? ` style="${startStyle}"` : ''}>${pre}`);
+  write(`<figure${attrs(a, 't-block code', '', ` data-t="code"${meta}${pos(n)}`, null, true)}><pre${data}${layoutStart ? ` class="${layoutStart}"` : ''}${startStyle ? ` style="${startStyle}"` : ''}>${pre}`);
   work.push('</figure>\n');
   title(titleSlot(t.slot || 'figcaption'), t.text, t.title);
 }
@@ -7639,7 +7724,11 @@ function Row(row, opens, tag) {
   this.tag = tag;
   this.i = 0;
 }
-const cellOpen = (tag, al) => `<${tag}${tag === 'th' ? ' scope="col"' : ''}${al ? ` ${cssom ? 'data-t-align="' : 'style="text-align:'}${escValue(String(al))}"` : ''}>`;
+const cellOpen = (tag, al) => {
+  const cls = layout && al ? ` class="${layout.add('align', String(al))}"` : '';
+  const style = !layout && al ? ` ${cssom ? 'data-t-align="' : 'style="text-align:'}${escValue(String(al))}"` : '';
+  return `<${tag}${tag === 'th' ? ' scope="col"' : ''}${cls}${style}>`;
+};
 
 function row(it) {
   const list = (it.row && it.row.children) || [];
@@ -7695,13 +7784,18 @@ function named(n, a, block, tag) {
   let parts = cache.get(name); // [class tokens, data-t], the same for every element of a name
   if (!parts) cache.set(name, (parts = [block + (isReservedName(name) || !FULL_NAME.test(name) ? '' : (block ? ' ' : '') + name), ` data-t="${escValue(name)}"`])); // a name a tree made up is no class
   const pre = parts[0];
+  let post = t.cols != null && t.cols !== '' ? 't-cols' : '';
   let extra = parts[1];
   let skip = null;
   if (t.cols != null && t.cols !== '') {
     const own = a && typeof a.style === 'string' && a.style.startsWith('--t-cols:');
     const cols = String(t.cols);
     if (!own && (!safe || /^[-\w\s.,%()/+*]*$/.test(cols)) && !(safe && /url|expression|\\/i.test(cols))) {
-      if (cssom) extra += ` data-t-cols="${escAttr(cols)}"`;
+      if (layout) {
+        const cls = layout.add('cols', cols);
+        if (cls) post += ` ${cls}`;
+      }
+      else if (cssom) extra += ` data-t-cols="${escAttr(cols)}"`;
       else {
         extra += ` style="${escAttr(`--t-cols:${cols}${a && a.style != null && a.style !== '' && !safe ? `;${a.style}` : ''}`)}"`;
         skip = 'style';
@@ -7709,7 +7803,7 @@ function named(n, a, block, tag) {
     }
   }
   if (safe && tag === 'button') (extra += ' type="button"'), (skip = 'type');
-  return attrs(a, pre, t.cols != null && t.cols !== '' ? 't-cols' : '', extra + pos(n), skip);
+  return attrs(a, pre, post, extra + pos(n), skip);
 }
 
 // A container, its title slot, body and end mark.
@@ -9428,7 +9522,7 @@ const T = require('./tex');
 const { symbols: TEX_SYMBOLS } = require('./tex-symbols');
 const runtime = require('./runtime');
 
-const version = '2.1.0';
+const version = '2.1.1';
 // The add-on contract's number (docs/addon-api.html): it changes only when
 // the contract breaks, which only a major release may do, and not at every
 // major. What a minor release adds, an add-on finds by feature detection.
@@ -9471,6 +9565,16 @@ function toHTML(source, opts) {
   return emit(pipeline.run(ast, o), o);
 }
 
+// compile(source, opts) -> {ast, html, diagnostics}: parse, transform and
+// emit once, then return every diagnostic, including the emitter's.
+function compile(source, opts) {
+  const o = withSchema(opts);
+  const { ast, diagnostics } = parse(source, o);
+  pipeline.run(ast, o);
+  const html = emit(ast, o);
+  return { ast, html, diagnostics: sortDiagnostics(diagnostics.concat(ast.data.luccet.diagnostics)) };
+}
+
 // tex(source, {display, macros}) -> {mathml} | {error: {code, message,
 // hint, at, end}}: one formula as the math transform makes it, macros
 // being the page's ({'\\RR': '\\mathbb{R}'}). tex.symbols: the symbol
@@ -9489,6 +9593,7 @@ module.exports = {
   transform,
   emit: (ast, opts) => emit(ast, withSchema(opts)),
   toHTML,
+  compile,
   check,
   visit,
   outline,

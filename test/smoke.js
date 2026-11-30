@@ -146,7 +146,7 @@ function staticHandler(cdnOrigin) {
     }
     if (url.startsWith('/gen/') && GENERATED[url.slice(5)]) {
       const [type, body] = GENERATED[url.slice(5)]();
-      res.writeHead(200, { 'Content-Type': /^text\/|javascript/.test(type) ? `${type}; charset=utf-8` : type });
+      res.writeHead(200, { ...headers, 'Content-Type': /^text\/|javascript/.test(type) ? `${type}; charset=utf-8` : type });
       res.end(body);
       return;
     }
@@ -373,6 +373,8 @@ const GENERATED = {
   'long100kb.html': () => ['text/html', longNote(100000)],
   'fragment.html': () => ['text/html', fragmentNote()],
   'built.html': () => ['text/html', cliPage('built')],
+  'csp-built.html': () => ['text/html', cspBuilt().html],
+  'csp-built.html.luccet-layout.css': () => ['text/css', cspBuilt().css],
   'use-long.html': () => ['text/html', useLongNote()],
   'built-missing.html': () => ['text/html', cliPage('built-missing')],
   'built-own-schema.html': () => ['text/html', cliPage('built-own-schema')],
@@ -391,6 +393,44 @@ const GENERATED = {
 const CLI = path.join(ROOT, 'luccet-cli.js');
 const GUARDED_NOTE = '# Smoke: a guarded note\n\nRendered by luccet.js, or shown as its source when luccet.js does not load.\n';
 const cliPages = new Map();
+
+let cspBuiltPage;
+function cspBuilt() {
+  if (cspBuiltPage) return cspBuiltPage;
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'luccet-smoke-csp-'));
+  const input = path.join(tmp, 'csp-built.html');
+  const output = path.join(tmp, 'out', 'csp-built.html');
+  fs.writeFileSync(input, [
+    '<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="/luccet.css"><script src="/luccet.js"></script>',
+    '',
+    '| Left | Right |',
+    '|:-----|------:|',
+    '| a | 1 |',
+    '| bb | 22 |',
+    '',
+    ':::row{cols="2 1"}',
+    ':::cell',
+    'Wide cell.',
+    '+++',
+    'Narrow cell.',
+    ':::',
+    ':::',
+    '',
+    '```js {lines start=10}',
+    'first',
+    'second',
+    '```',
+    '',
+  ].join('\n'));
+  const r = spawnSync(process.execPath, [CLI, 'build', input, '-o', output, '--csp'], { cwd: ROOT, encoding: 'utf8', env: { ...process.env, NODE_PATH: '' } });
+  if (r.status !== 0) throw new Error(`luccet build --csp exited ${r.status}: ${r.stderr.trim()}`);
+  cspBuiltPage = {
+    html: fs.readFileSync(output, 'utf8'),
+    css: fs.readFileSync(`${output}.luccet-layout.css`, 'utf8'),
+  };
+  fs.rmSync(tmp, { recursive: true, force: true });
+  return cspBuiltPage;
+}
 
 function cliPage(name) {
   if (cliPages.has(name)) return cliPages.get(name);
@@ -1377,6 +1417,35 @@ const TESTS = [
         }
       }
       ctx.note(`checked ${checks.map(([w]) => w).join(' and ')}${exec ? ", copied through execCommand('copy') from the key press" : ''}`);
+    },
+  },
+  {
+    name: 'built --csp layout stylesheet preserves table, grid and code numbering with JavaScript off',
+    url: '/csp/gen/csp-built.html',
+    context: { javaScriptEnabled: false },
+    noTern: true,
+    async check(page) {
+      const r = await page.evaluate(() => {
+        const grid = document.querySelector('main.luccet .t-cols');
+        const pre = document.querySelector('main.luccet pre[data-lines][data-start]');
+        return {
+          csp: window.__csp,
+          styles: [...document.querySelectorAll('style')].length,
+          inline: [...document.querySelectorAll('main.luccet [style]')].map((el) => el.outerHTML),
+          cells: [...document.querySelectorAll('main.luccet table tr')].map((tr) => [...tr.children].map((c) => getComputedStyle(c).textAlign)),
+          display: grid && getComputedStyle(grid).display,
+          columns: grid && getComputedStyle(grid).gridTemplateColumns,
+          start: pre && getComputedStyle(pre).getPropertyValue('--t-start').trim(),
+          css: [...document.styleSheets].some((s) => /csp-built\.html\.luccet-layout\.css/.test(s.href || '')),
+        };
+      });
+      if (r.csp.length) throw new Error(`CSP violation(s): ${r.csp.join('; ')}`);
+      if (r.styles || r.inline.length) throw new Error(`inline engine styles remain: ${JSON.stringify({ styles: r.styles, inline: r.inline })}`);
+      if (!r.css) throw new Error('external generated layout stylesheet did not load');
+      if (r.cells.length !== 3 || r.cells.some((row) => row.join() !== 'left,right')) throw new Error(`table alignment: ${JSON.stringify(r.cells)}`);
+      const tracks = String(r.columns || '').split(/\s+/).map(parseFloat);
+      if (r.display !== 'grid' || tracks.length !== 2 || !(Math.abs(tracks[0] / tracks[1] - 2) < 0.02)) throw new Error(`grid tracks: ${r.display} ${r.columns}`);
+      if (r.start !== '10') throw new Error(`code line start: ${JSON.stringify(r.start)}`);
     },
   },
   {

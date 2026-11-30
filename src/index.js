@@ -18,7 +18,7 @@ const T = require('./tex');
 const { symbols: TEX_SYMBOLS } = require('./tex-symbols');
 const runtime = require('./runtime');
 
-const version = '2.1.0';
+const version = '2.1.1';
 // The add-on contract's number (docs/addon-api.html): it changes only when
 // the contract breaks, which only a major release may do, and not at every
 // major. What a minor release adds, an add-on finds by feature detection.
@@ -61,6 +61,16 @@ function toHTML(source, opts) {
   return emit(pipeline.run(ast, o), o);
 }
 
+// compile(source, opts) -> {ast, html, diagnostics}: parse, transform and
+// emit once, then return every diagnostic, including the emitter's.
+function compile(source, opts) {
+  const o = withSchema(opts);
+  const { ast, diagnostics } = parse(source, o);
+  pipeline.run(ast, o);
+  const html = emit(ast, o);
+  return { ast, html, diagnostics: sortDiagnostics(diagnostics.concat(ast.data.luccet.diagnostics)) };
+}
+
 // tex(source, {display, macros}) -> {mathml} | {error: {code, message,
 // hint, at, end}}: one formula as the math transform makes it, macros
 // being the page's ({'\\RR': '\\mathbb{R}'}). tex.symbols: the symbol
@@ -79,6 +89,7 @@ module.exports = {
   transform,
   emit: (ast, opts) => emit(ast, withSchema(opts)),
   toHTML,
+  compile,
   check,
   visit,
   outline,
