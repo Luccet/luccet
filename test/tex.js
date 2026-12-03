@@ -10,7 +10,11 @@
 //   node test/tex.js [--seconds=N]
 'use strict';
 
+const fs = require('fs');
+const path = require('path');
 const engine = require('./lib/engine');
+
+const ROOT = path.join(__dirname, '..');
 
 const { luccet, why } = engine.load();
 if (!luccet) {
@@ -88,6 +92,37 @@ test('every symbol command translates on its own, in display and inline math, to
   return `${luccet.tex.symbols.length} symbols`;
 });
 
+// The page's table of what is left out against the engine's UNSUPPORTED and
+// NUMBERED_ENVS, each read from its file, and every name on the page tried.
+test('what is left out (docs/math.html#unsupported) is what the engine refuses as tex.unsupported, command by command and environment by environment', (p) => {
+  const page = fs.readFileSync(path.join(ROOT, 'docs', 'math.html'), 'utf8');
+  const from = page.indexOf('{#unsupported}');
+  const commands = new Set();
+  const envs = new Set();
+  for (const line of page.slice(from, page.indexOf('\n## ', from)).split('\n')) {
+    const cell = /^\| (.*?) \| /.exec(line);
+    if (!cell) continue;
+    if (cell[1].startsWith('the environments ')) for (const n of cell[1].replace(/`/g, '').split(/\s+/).slice(2)) envs.add(n);
+    else for (const m of cell[1].matchAll(/\\([A-Za-z]+)/g)) commands.add(m[1]);
+  }
+  const src = fs.readFileSync(path.join(ROOT, 'src', 'tex.js'), 'utf8');
+  const refused = new Set();
+  for (const m of src.matchAll(/for \(const n of \[([^\]]*)\]\) UNSUPPORTED\[n\]/g)) for (const q of m[1].matchAll(/'([^']+)'/g)) refused.add(q[1]);
+  const numbered = new Set([.../const NUMBERED_ENVS = \{([^}]*)\}/.exec(src)[1].matchAll(/'?([A-Za-z]+\*?)'?:/g)].map((m) => m[1]));
+  if (refused.size < 20 || numbered.size < 5) p.push(`read ${refused.size} commands and ${numbered.size} environments from src/tex.js: has the shape of UNSUPPORTED or NUMBERED_ENVS changed?`);
+  for (const n of refused) if (!commands.has(n)) p.push(`\\${n} is tex.unsupported, and docs/math.html#unsupported does not list it`);
+  for (const n of numbered) if (!envs.has(n)) p.push(`the environment ${n} is tex.unsupported, and docs/math.html#unsupported does not list it`);
+  for (const n of commands) {
+    const r = luccet.tex(`\\${n}`, { display: true });
+    if (!refused.has(n) || !r.error || r.error.code !== 'tex.unsupported') p.push(`docs/math.html#unsupported lists \\${n}, which gives ${r.error ? r.error.code : 'MathML'}`);
+  }
+  for (const n of envs) {
+    const r = luccet.tex(`\\begin{${n}} x \\end{${n}}`, { display: true });
+    if (!numbered.has(n) || !r.error || r.error.code !== 'tex.unsupported') p.push(`docs/math.html#unsupported lists the environment ${n}, which gives ${r.error ? r.error.code : 'MathML'}`);
+  }
+  return `${commands.size} commands, ${envs.size} environments`;
+});
+
 test('every symbol typed as its own character translates as its command does (for a character several commands share, the first of them)', (p) => {
   const first = new Map();
   for (const [, ch, k] of luccet.tex.symbols) if (!first.has(ch)) first.set(ch, k);
@@ -111,7 +146,8 @@ const PIECES = [
   '\\mathbb', '\\mathbf', '\\mathrm', '\\boldsymbol', '\\rm', '\\bf', '\\text{', '\\text{a $x$}', '\\textbf', '\\mbox',
   '\\,', '\\!', '\\quad', '\\hspace{1em}', '\\kern-3mu', '\\phantom', '\\color{red}', '\\textcolor{#f00}', '\\colorbox{blue}',
   '\\boxed', '\\cancel', '\\displaystyle', '\\scriptstyle', '\\binom', '\\choose', '\\over', '\\cfrac', '\\dfrac',
-  '\\begin{matrix}', '\\begin{pmatrix}', '\\begin{cases}', '\\begin{aligned}', '\\begin{array}{l|c}', '\\hline', '\\end{matrix}', '\\end{pmatrix}', '\\end{cases}', '\\end{aligned}', '\\end{array}', '\\begin{bogus}', '\\substack{',
+  '\\atop', '\\above 1pt', '\\above', '\\brace', '\\brack', '\\genfrac{(}{)}{0pt}{}', '\\genfrac{}{.}{2pt}{1}', '\\genfrac',
+  '\\begin{matrix}', '\\begin{pmatrix}', '\\begin{cases}', '\\begin{aligned}', '\\begin{array}{l|c}', '\\hline', '\\hdashline', '\\cline{1-2}', '\\cline{2-1}', '\\cline', '\\multicolumn{2}{|c|}', '\\multicolumn{1}{l}{x}', '\\multicolumn{3}{cc}', '\\multicolumn', '\\end{matrix}', '\\end{pmatrix}', '\\end{cases}', '\\end{aligned}', '\\end{array}', '\\begin{bogus}', '\\substack{',
   '\\def\\a#1{#1#1}', '\\gdef\\b{\\b}', '\\newcommand{\\c}[2][x]{#1#2}', '\\renewcommand', '\\let\\d\\alpha', '\\a', '\\b', '\\c', '\\d', '\\global',
   '\\tag{1}', '\\href{x}{y}', '\\label{a}', '\\foo', '\\constructor', '\\toString', '\\__proto__', '\\hasOwnProperty',
 ];

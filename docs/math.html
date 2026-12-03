@@ -74,13 +74,18 @@ A second superscript on the same base is [`tex.script`](diagnostics.html#tex-scr
 | Command | Gives |
 |---|---|
 | `\frac{a}{b}`, `{a \over b}` | a fraction |
+| `{a \atop b}`, `{a \above 1pt b}` | a fraction with no rule, or with a rule of that thickness |
 | `\dfrac`, `\tfrac` | a fraction in display or text size |
 | `\cfrac` | a continued fraction, every part in display size |
 | `\binom{n}{k}`, `{n \choose k}`, `\dbinom`, `\tbinom` | a binomial coefficient |
+| `{n \brace k}`, `{n \brack k}` | the same between braces or brackets, as Stirling numbers are written |
+| `\genfrac{(}{)}{0pt}{}{a}{b}` | any of these: its delimiters (empty or `.` for none), its rule's thickness (empty for the default), its style (`0` display to `3` scriptscript, empty for the current one), then the two parts |
 | `\sqrt{x}`, `\sqrt[n]{x}` | a square root, an n-th root |
 
 ```luccet {.live}
 $\frac{1}{2}$, $\frac12$, $\tfrac{a}{b}$, $\binom{n}{k}$, $\sqrt{2}$, $\sqrt[3]{x + y}$.
+
+${n \brace k}$, ${n \brack k}$, ${a \atop b}$, ${a \above 1pt b}$, $\genfrac{\langle}{\rangle}{0pt}{}{a}{b}$.
 
 $$
 \frac{1}{1 + \cfrac{1}{1 + \cfrac{1}{x}}}
@@ -194,7 +199,7 @@ An environment is `\begin{name}` … `\end{name}`. In it, `&` separates cells an
 | `cases`, `dcases`, `rcases` | cases with a brace: left, left in display size, right |
 | `aligned`, `split`, `alignedat` | lines aligned at their `&`: right, left, right, left … |
 | `gathered` | lines centred |
-| `array` | a table with its columns' alignment, `{l c r}`, a bar between two letters for a line between the columns, `\hline` for a line between rows |
+| `array` | a table with its columns' alignment, `{l c r}`, a bar between two letters for a line between the columns, and the lines between rows and the cells across columns below |
 | `align*`, `alignat*`, `gather*`, `equation*` | in display math, the same as `aligned`, `alignedat`, `gathered` and a group |
 | `\substack{…}` | lines under a big operator |
 
@@ -211,6 +216,18 @@ $$
 (a + b)^2 &= (a + b)(a + b) \\
           &= a^2 + 2ab + b^2
 \end{aligned}
+$$
+```
+
+At the start of an `array`'s row, `\hline` is a line above it, `\hdashline` a dashed one, and `\cline{2-3}` a line over columns 2 to 3 alone; after the last `\\`, they are lines under the table. A cell that starts with `\multicolumn{2}{c}{…}` spans two columns, with its own column in place of theirs: `l`, `c` or `r`, and a bar before or after it for a line on that side. As in LaTeX, the line between two columns is the left one's, so `\multicolumn{1}{c}{…}` takes away the line after its cell. The matrices and `cases` are arrays too, and take them all; an aligned environment's cells pair at `&`, so `\multicolumn` is [`tex.misplaced`](diagnostics.html#tex-misplaced) there.
+
+```luccet {.live}
+$$
+\begin{array}{c|cc}
+    & x & y \\ \hline
+  a & 1 & 2 \\ \hdashline
+  b & \multicolumn{2}{c}{3} \\ \cline{2-3}
+\end{array}
 $$
 ```
 
@@ -251,10 +268,10 @@ Some LaTeX commands are not part of Luccet's math. Each is [`tex.unsupported`](d
 | Commands | Why, and what to do |
 |---|---|
 | `\label \ref \eqref \tag \notag \nonumber` | Luccet numbers and refers to equations itself: an id after the closing `$$`, `@id` in the text |
-| `\href \url \includegraphics \htmlClass \htmlId \htmlStyle \htmlData` | a formula never writes a link, an image or an HTML attribute: put them beside the formula |
+| `\href \url \includegraphics \htmlClass \htmlId \htmlStyle \htmlData \class \id \style \data` | a formula never writes a link, an image or an HTML attribute: put them beside the formula |
 | `\ce \pu` | chemistry (mhchem) is not part of Luccet's math |
-| `\verb \char \edef \xdef \newenvironment \genfrac \above \atop \mathchoice \sideset \raisebox \rule \llap \rlap \clap \mathllap \mathrlap \mathclap \cancelto \sout \hdashline \cline \multicolumn \fcolorbox \definecolor` | not supported in this version |
-| the environments `align gather equation multline alignat CD` | use `aligned`, `gathered`, `alignedat` or their starred forms; Luccet numbers the equation |
+| `\edef \xdef \expandafter \noexpand \newenvironment \renewenvironment \begingroup \endgroup \bgroup \egroup \TextOrMath \verb \char \sfrac \mathchoice \sideset \prescript \raisebox \raise \lower \rule \vcenter \llap \rlap \clap \mathllap \mathrlap \mathclap \reflectbox \bordermatrix \cancelto \sout \textcircled \fcolorbox \definecolor` | not supported in this version |
+| the environments `align gather equation multline multline* alignat CD` | use `aligned`, `gathered`, `alignedat` or their starred forms; Luccet numbers the equation |
 
 Because no command writes a link, an attribute or a request, a formula from an untrusted source cannot do either ([safe rendering](elements.html#safe)).
 

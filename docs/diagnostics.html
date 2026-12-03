@@ -1439,7 +1439,7 @@ Half of it is $\frac{a}{b}$.
 
 **Error.** A command in a formula is missing an argument, or has one it cannot read.
 
-- **Trigger.** A command that takes arguments and the formula ends, or a group closes, before them (`\frac{1}`); a colour that is not a CSS colour name or a hex colour; a length without a unit; a delimiter after `\left` that is not one; an `array` column that is not `l`, `c`, `r` or `|`.
+- **Trigger.** A command that takes arguments and the formula ends, or a group closes, before them (`\frac{1}`); a colour that is not a CSS colour name or a hex colour; a length without a unit; a rule thinner than nothing for `\above` or `\genfrac`, or a `\genfrac` style other than 0 to 3; a delimiter after `\left` that is not one; an `array` column that is not `l`, `c`, `r` or `|`; for `\multicolumn`, a count that is not a number, or more than one column; a `\cline` range that is not two columns in order, counted from 1 (`\cline{2-3}`).
 - **Position.** The command.
 - **Content.** Changed: the formula is shown as its TeX.
 
@@ -1489,7 +1489,7 @@ Not $x^{23}$ but $\left(x^2\right)^3$.
 
 **Error.** Something in a formula stands where it cannot.
 
-- **Trigger.** `&` or `\\` outside an environment; `#` outside a macro definition; `$` inside a formula; `\middle` outside `\left` … `\right`; `\limits` after something that is not an operator; a text-only command such as `\textbackslash` in math; `^` or `_` in `\text{…}`; an environment for display math, such as `align*`, in an inline formula.
+- **Trigger.** `&` or `\\` outside an environment; `#` outside a macro definition; `$` inside a formula; `\middle` outside `\left` … `\right`; `\limits` after something that is not an operator; a text-only command such as `\textbackslash` in math; `^` or `_` in `\text{…}`; `\hline`, `\hdashline` or `\cline` other than at the start of a row; `\multicolumn` other than first in a cell, or in an aligned environment; an environment for display math, such as `align*`, in an inline formula.
 - **Position.** What is misplaced.
 - **Content.** Changed: the formula is shown as its TeX.
 

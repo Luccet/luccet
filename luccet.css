@@ -61,12 +61,18 @@ html { background: var(--t-bg); color: var(--t-fg); }
 .luccet mtable.t-align > mtr > mtd:nth-child(even):not(:last-child) { padding-inline-end: 2em; }
 .luccet mtable.t-cases > mtr > mtd { text-align: left; text-align: -webkit-left; padding-inline: 0 1em; }
 .luccet mtable.t-substack > mtr > mtd { padding: 0; }
-.luccet mtd.t-left { text-align: left; text-align: -webkit-left; }
-.luccet mtd.t-right { text-align: right; text-align: -webkit-right; }
+/* A column's alignment, or a multicolumn's, over its environment's (cases' left) */
+.luccet mtable > mtr > mtd.t-left { text-align: left; text-align: -webkit-left; }
+.luccet mtable > mtr > mtd.t-center { text-align: center; text-align: -webkit-center; }
+.luccet mtable > mtr > mtd.t-right { text-align: right; text-align: -webkit-right; }
 .luccet mtd.t-vline { border-inline-start: .06em solid; }
 .luccet mtd.t-vline-end { border-inline-end: .06em solid; }
 .luccet mtr.t-hline > mtd { border-block-start: .06em solid; }
 .luccet mtr.t-hline-end > mtd { border-block-end: .06em solid; }
+.luccet mtr.t-hdashline > mtd { border-block-start: .06em dashed; }
+.luccet mtr.t-hdashline-end > mtd { border-block-end: .06em dashed; }
+.luccet mtr > mtd.t-cline { border-block-start: .06em solid; }
+.luccet mtr > mtd.t-cline-end { border-block-end: .06em solid; }
 .luccet mrow.t-boxed { border: .06em solid; padding: .2em .3em; }
 .luccet mrow.t-overline { border-block-start: .06em solid; padding-block-start: .1em; }
 .luccet mrow.t-underline { border-block-end: .06em solid; padding-block-end: .1em; }
