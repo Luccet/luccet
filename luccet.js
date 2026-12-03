@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// luccet.js 2.1.1: built from src/ by tools/concat.js. Edit the sources, not this file.
+// luccet.js 2.2.0: built from src/ by tools/concat.js. Edit the sources, not this file.
 //# allFunctionsCalledOnLoad
 (function (global) {
   'use strict';
@@ -4543,9 +4543,13 @@ const UNSUPPORTED = {};
 for (const n of ['label', 'ref', 'eqref', 'tag', 'notag', 'nonumber']) UNSUPPORTED[n] = 'number and refer to equations the Luccet way: an id after the closing `$$`, as `$$ {#eq-name}`, and `@eq-name` in the text';
 for (const n of ['href', 'url', 'includegraphics', 'htmlClass', 'htmlId', 'htmlStyle', 'htmlData', 'class', 'id', 'style', 'data']) UNSUPPORTED[n] = 'a formula does not write links, images or HTML attributes: put the link or the image beside the formula';
 for (const n of ['ce', 'pu']) UNSUPPORTED[n] = 'chemistry (mhchem) is not part of Luccet\'s math';
-for (const n of ['verb', 'char', 'edef', 'xdef', 'newenvironment', 'renewenvironment', 'genfrac', 'above', 'atop', 'brace', 'brack', 'mathchoice', 'sideset', 'prescript', 'raisebox', 'raise', 'lower', 'rule', 'vcenter', 'hdashline', 'cline', 'multicolumn', 'cancelto', 'sout', 'textcircled', 'fcolorbox', 'definecolor', 'expandafter', 'noexpand', 'mathllap', 'mathrlap', 'mathclap', 'llap', 'rlap', 'clap', 'sfrac', 'reflectbox', 'TextOrMath', 'bordermatrix', 'begingroup', 'endgroup', 'bgroup', 'egroup']) UNSUPPORTED[n] = 'Luccet\'s math does not support it in this version';
+for (const n of ['verb', 'char', 'edef', 'xdef', 'newenvironment', 'renewenvironment', 'mathchoice', 'sideset', 'prescript', 'raisebox', 'raise', 'lower', 'rule', 'vcenter', 'cancelto', 'sout', 'textcircled', 'fcolorbox', 'definecolor', 'expandafter', 'noexpand', 'mathllap', 'mathrlap', 'mathclap', 'llap', 'rlap', 'clap', 'sfrac', 'reflectbox', 'TextOrMath', 'bordermatrix', 'begingroup', 'endgroup', 'bgroup', 'egroup']) UNSUPPORTED[n] = 'Luccet\'s math does not support it in this version';
 
 const NUMBERED_ENVS = { align: 'align*', gather: 'gather*', equation: 'equation*', alignat: 'alignat*', multline: 'gather*', 'multline*': 'gather*', CD: '' };
+
+// The infix fractions, {a \over b}: [open, close, the rule's linethickness,
+// null for the default]. \above's rule is the length after it.
+const INFIX = { over: ['', '', null], atop: ['', '', '0'], above: ['', '', null], choose: ['(', ')', '0'], brace: ['{', '}', '0'], brack: ['[', ']', '0'] };
 
 // CSS colour names, for \color.
 const COLOURS = new Set(
@@ -4740,14 +4744,16 @@ class Parser {
           kids.push(el('mrow', rest, { mathcolor: c }));
           break;
         }
-        if (t.v === 'over' || t.v === 'choose') {
+        if (has(INFIX, t.v)) {
+          const [open, close, line] = INFIX[t.v];
+          const thick = t.v === 'above' ? this.rule(t, this.kernLength(t)) : line;
           const s = this.style;
           this.style = fracStyle(s);
           const num = finish(kids.splice(0), s); // taken out of the row, which then holds the fraction
           const den = this.row(stop);
           this.style = s;
-          const frac = el('mfrac', [row(num), row(finish(den, fracStyle(s)))], t.v === 'choose' ? { linethickness: '0' } : null, 'inner');
-          kids.push(t.v === 'choose' ? fenced('(', ')', [frac]) : frac);
+          const frac = el('mfrac', [row(num), row(finish(den, fracStyle(s)))], thick === null ? null : { linethickness: thick }, 'inner');
+          kids.push(open || close ? fenced(open, close, [frac]) : frac);
           continue;
         }
       }
@@ -5254,6 +5260,30 @@ const COMMANDS = {
     this.style = s;
     return fenced('(', ')', [el('mfrac', [top, bottom], { linethickness: '0' })]);
   },
+  // amsmath's general fraction, \genfrac{open}{close}{thickness}{style}{a}{b},
+  // of which \frac, \dfrac, \binom and the rest are cases: an empty
+  // delimiter (or .) is none, an empty thickness the default rule, an empty
+  // style the current one, else 0 to 3, display to scriptscript.
+  genfrac(t) {
+    const delim = (what) => {
+      const toks = this.argTokens(t, `\\genfrac needs its ${what} delimiter`);
+      return toks.every((x) => x.t === 'sp') ? '' : this.sub(toks, () => this.delim(t));
+    };
+    const open = delim('opening');
+    const close = delim('closing');
+    const thick = this.textArg(t, '\\genfrac needs the thickness of its rule');
+    const style = this.textArg(t, '\\genfrac needs its style');
+    if (style && !/^[0-3]$/.test(style)) fail('tex.argument', t, `\`${style}\` is not a style`, 'a style is 0 display, 1 text, 2 script or 3 scriptscript; `{}` keeps the current one');
+    const line = thick ? this.rule(t, this.unitLength(t, thick)) : null;
+    const s = this.style;
+    this.style = fracStyle(style ? +style : s);
+    const num = this.arg(t, 'the numerator of \\genfrac');
+    const den = this.arg(t, 'the denominator of \\genfrac');
+    this.style = s;
+    const frac = el('mfrac', [num, den], line === null ? null : { linethickness: line }, 'inner');
+    const out = open || close ? fenced(open, close, [frac]) : frac;
+    return style ? styled(+style, out) : out;
+  },
   sqrt(t) {
     const index = this.optArg();
     const body = this.arg(t, 'the argument of \\sqrt');
@@ -5450,7 +5480,16 @@ const COMMANDS = {
     fail('tex.unbalanced', t, '`\\end` without its `\\begin`', 'remove it, or add the `\\begin{…}` it closes');
   },
   hline(t) {
-    fail('tex.misplaced', t, '`\\hline` outside an array', 'it goes at the start of a row of an `array`');
+    fail('tex.misplaced', t, '`\\hline` is not at the start of a row', 'it goes at the start of a row of an `array`');
+  },
+  hdashline(t) {
+    fail('tex.misplaced', t, '`\\hdashline` is not at the start of a row', 'it goes at the start of a row of an `array`');
+  },
+  cline(t) {
+    fail('tex.misplaced', t, '`\\cline` is not at the start of a row', 'it goes at the start of a row of an `array`, as `\\cline{2-3}`');
+  },
+  multicolumn(t) {
+    fail('tex.misplaced', t, '`\\multicolumn` is not first in a cell', 'it starts a cell of an `array` or a matrix: `\\multicolumn{2}{c}{…} & …`');
   },
   '\\'(t) {
     fail('tex.misplaced', t, '`\\\\` outside an environment', this.display ? 'to break the formula into lines, put them in `\\begin{gathered}` … `\\end{gathered}` (or `aligned`)' : 'an inline formula is one line; break it in display math');
@@ -5542,11 +5581,14 @@ const COMMANDS = {
     return this.defineMacro(name.v, m, global, t);
   },
 };
-COMMANDS.choose = COMMANDS.over = function (t) {
-  fail('tex.misplaced', t, `\\${t.v} cannot stand here`, `\\${t.v} goes between the two parts of a group: \`{a \\${t.v} b}\``);
-};
+// An infix fraction read as an atom, as an argument (x^\over) is: a row
+// takes it before then.
+for (const n of Object.keys(INFIX))
+  COMMANDS[n] = function (t) {
+    fail('tex.misplaced', t, `\\${t.v} cannot stand here`, `\\${t.v} goes between the two parts of a group: \`{a \\${t.v}${t.v === 'above' ? ' 1pt' : ''} b}\``);
+  };
 COMMANDS.nolimits = COMMANDS.limits;
-for (const o of [COMMANDS, ENVS, FUNCS, ACCENTS, TEXT_ACCENTS, XARROWS, FONT_CMDS, FONT_SWITCHES, TEXT_CMDS, STYLES, CLASS_CMDS, SPACES, BIG, UNSUPPORTED, NUMBERED_ENVS, BUILTIN, PAD]) Object.setPrototypeOf(o, null);
+for (const o of [COMMANDS, ENVS, FUNCS, ACCENTS, TEXT_ACCENTS, XARROWS, FONT_CMDS, FONT_SWITCHES, TEXT_CMDS, STYLES, CLASS_CMDS, SPACES, BIG, UNSUPPORTED, NUMBERED_ENVS, INFIX, BUILTIN, PAD]) Object.setPrototypeOf(o, null);
 
 // kid in an <mstyle> of style s, keeping its class.
 function styled(s, kid) {
@@ -5569,6 +5611,11 @@ Object.assign(Parser.prototype, {
     if (!m || !UNITS[m[2]]) fail('tex.argument', at, `\`${s}\` is not a length`, 'write a number and a unit: `1em`, `3pt`, `2mu`');
     return `${+(+m[1] * UNITS[m[2]]).toFixed(4)}em`;
   },
+  // A fraction's rule, from a length in em: its linethickness, 0 for none.
+  rule(at, len) {
+    if (len.startsWith('-')) fail('tex.argument', at, `\\${at.v}'s rule is thinner than nothing`, 'give a thickness of 0 or more: `0pt` for no rule, `1pt`');
+    return len === '0em' ? '0' : len;
+  },
 
   // An array's column spec: [{align, line}] with line: a | before the column;
   // spec.end: a | after the last.
@@ -5585,17 +5632,24 @@ Object.assign(Parser.prototype, {
     return cols;
   },
 
-  // The rows of an environment, up to stop: [{cells: [[elements]], line, space}].
+  // The rows of an environment, up to stop: [{cells: [[elements]], line,
+  // clines, multi, space}]. A row's start may draw lines above it: \hline
+  // (line: 'solid'), \hdashline ('dashed') and \cline{i-j}, over columns i
+  // to j (clines: [[first, last]], from 0). A cell may start with
+  // \multicolumn (multi[k]: what spanCell() reads).
   cells(at, stop, env) {
     const rows = [];
-    let cur = { cells: [], line: false, space: null };
+    const fresh = () => ({ cells: [], line: null, clines: null, multi: null, space: null });
+    let cur = fresh();
     const cellStop = (x) => isCh(x, '&') || isCs(x, '\\') || isCs(x, 'cr') || isCs(x, 'newline') || stop(x);
     for (;;) {
-      // \hline at the start of a row.
+      // Lines at the start of a row.
       if (!cur.cells.length) {
         for (;;) {
           const p = this.nextNoSpace();
-          if (isCs(p, 'hline')) cur.line = true;
+          if (isCs(p, 'hline')) cur.line = 'solid';
+          else if (isCs(p, 'hdashline')) cur.line = cur.line || 'dashed';
+          else if (isCs(p, 'cline')) (cur.clines || (cur.clines = [])).push(this.clineRange(p));
           else {
             this.unget(p);
             break;
@@ -5604,7 +5658,15 @@ Object.assign(Parser.prototype, {
       }
       this.scopes.push(new Map());
       const f = this.font;
-      let kids = this.row(cellStop);
+      let kids = [];
+      const first = this.nextNoSpace();
+      if (isCs(first, 'multicolumn')) {
+        if (env.align) fail('tex.misplaced', first, '`\\multicolumn` in an aligned environment', 'its cells pair at `&`; for a cell across columns, use an `array`');
+        const [m, content] = this.spanCell(first);
+        (cur.multi || (cur.multi = []))[cur.cells.length] = m;
+        kids.push(content);
+      } else this.unget(first);
+      for (const k of this.row(cellStop)) kids.push(k);
       this.font = f;
       this.scopes.pop();
       // An aligned environment's right-hand cells start after a relation's
@@ -5617,38 +5679,82 @@ Object.assign(Parser.prototype, {
         const sp = this.optText();
         if (sp) cur.space = this.unitLength(t, sp);
         rows.push(cur);
-        cur = { cells: [], line: false, space: null };
+        cur = fresh();
         continue;
       }
       this.unget(t);
       break;
     }
     // A last row with nothing in it (after a final \\) is no row; its
-    // \hline is a line under the table.
+    // lines are under the table.
     if (cur.cells.length === 1 && !cur.cells[0].length && rows.length) {
-      if (cur.line) rows[rows.length - 1].under = true;
+      const last = rows[rows.length - 1];
+      if (cur.line) last.under = cur.line;
+      if (cur.clines) last.clinesUnder = cur.clines;
     } else rows.push(cur);
     return rows;
   },
 
+  // \cline's columns, {i-j} counted from 1: [i - 1, j - 1].
+  clineRange(at) {
+    const s = this.textArg(at, '\\cline needs its columns, as `{2-3}`');
+    const m = /^(\d+)\s*-\s*(\d+)$/.exec(s);
+    if (!m || +m[1] < 1 || +m[2] < +m[1]) fail('tex.argument', at, `\`${s}\` is not a range of columns`, 'give the first and the last column, counted from 1: `\\cline{2-3}`');
+    return [+m[1] - 1, +m[2] - 1];
+  },
+
+  // \multicolumn{n}{spec}{content}, first in a cell: [{span, align, before,
+  // after}, content]. Its spec is one column, l, c or r, with a | before or
+  // after it for a line on that side (|| is one, as in colSpec). A span past
+  // 1000 is 1000, as the browsers take it.
+  spanCell(t) {
+    const n = this.textArg(t, '\\multicolumn needs the number of columns it spans');
+    if (!/^\d+$/.test(n) || +n < 1) fail('tex.argument', t, `\`${n}\` is not a number of columns`, 'count the columns the cell spans: `\\multicolumn{2}{c}{…}`');
+    const s = this.textArg(t, '\\multicolumn needs its column, as `{c}`');
+    const m = /^(\|*)([lcr])(\|*)$/.exec(s.replace(/\s+/g, ''));
+    if (!m) fail('tex.argument', t, `the column spec {${s}} is not one column`, 'give one column, l, c or r, with a | before or after it for a line: `{c|}`');
+    const content = this.arg(t, 'the content of \\multicolumn');
+    return [{ span: Math.min(+n, 1000), align: m[2], before: !!m[1], after: !!m[3] }, content];
+  },
+
   mtable(rows, env, spec) {
     const trs = [];
-    rows.forEach((r, i) => {
+    // Whether lines over the column ranges reach columns a to b.
+    const over = (ranges, a, b) => !!ranges && ranges.some(([x, y]) => x <= b && y >= a);
+    rows.forEach((r) => {
+      // col: the column a cell starts at, after the ones a \multicolumn
+      // spans. As in LaTeX, a line between two columns is the left one's:
+      // a \multicolumn draws its own instead of its columns', the line
+      // before it too when it is first in its row.
+      let col = 0;
+      let multiBefore = false;
       const tds = r.cells.map((c, j) => {
+        const m = r.multi && r.multi[j];
+        const span = m ? m.span : 1;
+        const own = spec && spec[col];
         const cls = [];
-        if (spec && spec[j]) {
-          if (spec[j].align === 'l') cls.push('t-left');
-          if (spec[j].align === 'r') cls.push('t-right');
-          if (spec[j].line) cls.push('t-vline');
-          if (j === spec.length - 1 && spec.end) cls.push('t-vline-end');
-        }
+        // A \multicolumn's alignment is its own, so it is said even when
+        // it is centred, the default: cases' columns are left-aligned.
+        const align = m ? m.align : own && own.align;
+        if (align === 'l') cls.push('t-left');
+        if (align === 'c' && m) cls.push('t-center');
+        if (align === 'r') cls.push('t-right');
+        if ((m && m.before) || (own && own.line && !multiBefore && !(m && col === 0))) cls.push('t-vline');
+        if (m ? m.after : spec && col === spec.length - 1 && spec.end) cls.push('t-vline-end');
+        if (over(r.clines, col, col + span - 1)) cls.push('t-cline');
+        if (over(r.clinesUnder, col, col + span - 1)) cls.push('t-cline-end');
         const kids = c.slice();
         if (j === 0 && r.space) kids.push(el('mspace', [], { depth: r.space }));
-        return el('mtd', kids, cls.length ? { class: cls.join(' ') } : null);
+        const a = {};
+        if (span > 1) a.columnspan = String(span);
+        if (cls.length) a.class = cls.join(' ');
+        col += span;
+        multiBefore = !!m;
+        return el('mtd', kids, Object.keys(a).length ? a : null);
       });
       const cls = [];
-      if (r.line) cls.push('t-hline');
-      if (r.under) cls.push('t-hline-end');
+      if (r.line) cls.push(r.line === 'dashed' ? 't-hdashline' : 't-hline');
+      if (r.under) cls.push(r.under === 'dashed' ? 't-hdashline-end' : 't-hline-end');
       trs.push(el('mtr', tds, cls.length ? { class: cls.join(' ') } : null));
     });
     const a = {};
@@ -7170,7 +7276,7 @@ const titleSlot = (slot) => (safe && !SLOTS.has(slot) ? 'div' : slot);
 // these elements and attributes, quoted values, escaped text, balanced, one
 // <math>. Anything else is translated again from the formula's TeX.
 const MATH_TAG = new Set('math mi mn mo ms mtext mspace mrow mfrac msqrt mroot mstyle merror mpadded mphantom msub msup msubsup munder mover munderover mmultiscripts mprescripts none mtable mtr mtd'.split(' '));
-const MATH_ATTR = new Set('accent accentunder class columnalign columnspacing depth dir display displaystyle fence form height largeop linethickness lspace mathbackground mathcolor mathsize mathvariant maxsize minsize movablelimits rowalign rowspacing rspace scriptlevel separator stretchy symmetric voffset width'.split(' '));
+const MATH_ATTR = new Set('accent accentunder class columnalign columnspacing columnspan depth dir display displaystyle fence form height largeop linethickness lspace mathbackground mathcolor mathsize mathvariant maxsize minsize movablelimits rowalign rowspacing rspace scriptlevel separator stretchy symmetric voffset width'.split(' '));
 const MATH_TOKEN = /<(\/?)([a-z]+)((?: [a-z]+="[^"<>]*")*)>|[^<]+/y;
 function mathShape(s) {
   const open = [];
@@ -8078,12 +8184,18 @@ html { background: var(--t-bg); color: var(--t-fg); }
 .luccet mtable.t-align > mtr > mtd:nth-child(even):not(:last-child) { padding-inline-end: 2em; }
 .luccet mtable.t-cases > mtr > mtd { text-align: left; text-align: -webkit-left; padding-inline: 0 1em; }
 .luccet mtable.t-substack > mtr > mtd { padding: 0; }
-.luccet mtd.t-left { text-align: left; text-align: -webkit-left; }
-.luccet mtd.t-right { text-align: right; text-align: -webkit-right; }
+/* A column's alignment, or a \multicolumn's, over its environment's (cases' left) */
+.luccet mtable > mtr > mtd.t-left { text-align: left; text-align: -webkit-left; }
+.luccet mtable > mtr > mtd.t-center { text-align: center; text-align: -webkit-center; }
+.luccet mtable > mtr > mtd.t-right { text-align: right; text-align: -webkit-right; }
 .luccet mtd.t-vline { border-inline-start: .06em solid; }
 .luccet mtd.t-vline-end { border-inline-end: .06em solid; }
 .luccet mtr.t-hline > mtd { border-block-start: .06em solid; }
 .luccet mtr.t-hline-end > mtd { border-block-end: .06em solid; }
+.luccet mtr.t-hdashline > mtd { border-block-start: .06em dashed; }
+.luccet mtr.t-hdashline-end > mtd { border-block-end: .06em dashed; }
+.luccet mtr > mtd.t-cline { border-block-start: .06em solid; }
+.luccet mtr > mtd.t-cline-end { border-block-end: .06em solid; }
 .luccet mrow.t-boxed { border: .06em solid; padding: .2em .3em; }
 .luccet mrow.t-overline { border-block-start: .06em solid; padding-block-start: .1em; }
 .luccet mrow.t-underline { border-block-end: .06em solid; padding-block-end: .1em; }
@@ -9522,7 +9634,7 @@ const T = require('./tex');
 const { symbols: TEX_SYMBOLS } = require('./tex-symbols');
 const runtime = require('./runtime');
 
-const version = '2.1.1';
+const version = '2.2.0';
 // The add-on contract's number (docs/addon-api.html): it changes only when
 // the contract breaks, which only a major release may do, and not at every
 // major. What a minor release adds, an add-on finds by feature detection.

@@ -10,6 +10,7 @@ const path = require('path');
 const STEPS = [
   ['build check', ['../tools/concat.js', '--check']],
   ['version', ['../tools/version.js', '--check']],
+  ['version tool', ['version.js']],
   ['package', ['package.js']],
   ['floor', ['floor.js']],
   ['domain', ['domain.js']],

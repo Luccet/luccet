@@ -15,15 +15,21 @@
 // The check also reads every file git tracks: one that names the version
 // outside a place fails it, so a new mention is added to PLACES and the
 // next bump cannot miss it. CHANGELOG.md is the exception, since it names
-// every version; it must hold a section for the current one instead, and a
-// bump starts that section.
+// every version (and so does test/version.js, whose changelogs test the
+// rules below); it must hold a section for the current one instead, and a
+// bump starts that section. A release's notes are its section alone, so
+// only the top section may be undated: an undated one below it would keep
+// its lines out of every release's notes. A bump makes an undated top
+// section, "## Unreleased" or the current version's when that was never
+// tagged, the new version's, instead of starting an empty one above it.
 //
 // --tag is the guard against a tag that does not match the version (which
 // the release workflow would refuse, while jsDelivr serves the tag anyway,
 // forever): it refuses a branch other than main, a working tree with
-// changes, a place that disagrees, a changelog section that is missing or
-// still says "unreleased", and a tag that already exists here or on origin.
-// It creates an annotated tag and prints the push that starts the release.
+// changes, a place that disagrees, a changelog section that is missing,
+// below another or not dated with a day no later than today, and a tag that
+// already exists here or on origin. It creates an annotated tag and prints
+// the push that starts the release.
 //
 // --notes makes the section's relative links absolute, since the release
 // page resolves them against github.com: the documentation's go to the site,
@@ -131,10 +137,14 @@ function problems(v) {
       }
     }
   }
-  if (fs.existsSync(path.join(ROOT, CHANGELOG)) && !changelogHas(v)) out.push(`${CHANGELOG}: no section for ${v}; add "## ${v}" with what the release changes`);
+  if (fs.existsSync(path.join(ROOT, CHANGELOG))) {
+    if (!changelogHas(v)) out.push(`${CHANGELOG}: no section for ${v}; add "## ${v}" with what the release changes`);
+    out.push(...changelogProblems(read(CHANGELOG)));
+  }
   const token = new RegExp(`(?<![\\d.])${esc(v)}(?!\\.?\\d)`, 'g');
   for (const file of tracked()) {
     if (file === CHANGELOG) continue; // names every version, by design
+    if (file === 'test/version.js') continue; // changelogs to test the rules below on, which a bump must leave as they are
     if (file.startsWith('test/corpus/')) continue; // the cases' numbering (a claim numbered within its subsection) looks like a version and is not one
     let body;
     try {
@@ -167,10 +177,55 @@ function changelogSection(v) {
   return text.slice(from, next < 0 ? text.length : from + next).trim();
 }
 
-// The heading line of CHANGELOG.md's section for `v`, or null.
-function changelogHeading(v) {
-  const m = new RegExp(`^## v?${esc(v)}(?=\\s|$).*`, 'm').exec(read(CHANGELOG));
-  return m && m[0];
+// A changelog's sections, in order: [{heading, at, line, v, date}]. v is the
+// version the heading names, null for "## Unreleased"; date is its
+// "(YYYY-MM-DD)" when that is a day of the calendar, else null: a section
+// not released yet.
+function sections(text) {
+  return [...text.matchAll(/^## .*$/gm)].map((m) => {
+    const heading = m[0].trimEnd();
+    const v = /^## v?(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)(?=\s|$)/.exec(heading);
+    const d = /\((\d{4}-\d{2}-\d{2})\)$/.exec(heading);
+    return { heading, at: m.index, line: lineOf(text, m.index), v: v ? v[1] : null, date: d && isDay(d[1]) ? d[1] : null };
+  });
+}
+
+// Whether s, YYYY-MM-DD, is a day of the calendar: 2026-02-30 is not.
+function isDay(s) {
+  const t = Date.parse(`${s}T00:00:00Z`);
+  return !Number.isNaN(t) && new Date(t).toISOString().slice(0, 10) === s;
+}
+
+// Today, YYYY-MM-DD, in local time: the day the maintainer dates a release.
+function today() {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+// What --check refuses in a changelog: an undated section below the top
+// one. The release notes are one section (--notes), so its lines would be
+// in no release's notes, as the lines of "## Unreleased" above an undated
+// "## 2.1.1 (unreleased)" would have been.
+function changelogProblems(text) {
+  const all = sections(text);
+  return all
+    .slice(1)
+    .filter((s) => !s.date)
+    .map((s) => `${CHANGELOG}:${s.line}: "${s.heading}" is undated below the top section, so no release's notes hold its lines; write its release's date, (YYYY-MM-DD), or move its lines into "${all[0].heading}"`);
+}
+
+// What --tag refuses in a changelog for the release of `v` on `day`
+// (YYYY-MM-DD): no section for v, a section above it, whose lines the notes
+// would leave out, or v's not dated with a day no later than `day`.
+function releaseProblems(text, v, day) {
+  const all = sections(text);
+  const own = all.find((s) => s.v === v);
+  if (!own) return [`${CHANGELOG}: no section for ${v}; add "## ${v} (YYYY-MM-DD)" with what the release changes`];
+  const out = [];
+  if (all[0] !== own) out.push(`${CHANGELOG}:${all[0].line}: "${all[0].heading}" is above ## ${v}, whose section alone is the release's notes; move its lines into ## ${v}`);
+  if (!own.date) out.push(`${CHANGELOG}:${own.line}: "${own.heading}" is not dated; write the release's date, ## ${v} (YYYY-MM-DD)`);
+  else if (own.date > day) out.push(`${CHANGELOG}:${own.line}: "${own.heading}" is dated after today, ${day}`);
+  return out;
 }
 
 // The notes' relative links, absolute: a page of the site (what the release
@@ -182,14 +237,19 @@ function absolute(notes, v) {
   return notes.replace(/\]\((?![a-z][a-z\d+.-]*:|#)([^)\s]+)\)/gi, (_, url) => `](${/^(?:index\.html|docs\/|examples\/)/.test(url) ? site : `${repo}/blob/v${v}/`}${url})`);
 }
 
-// Starts the changelog's section for `v`, unreleased, above the first
-// section, so the release notes have a place before the bump is committed.
-// The release's own commit dates it; --tag refuses it until then.
-function changelogStart(v) {
-  const text = read(CHANGELOG);
-  const at = text.search(/^## /m);
-  const section = `## ${v} (unreleased)\n\n- \n\n`;
-  fs.writeFileSync(path.join(ROOT, CHANGELOG), at < 0 ? `${text.replace(/\s*$/, '\n\n')}${section}` : text.slice(0, at) + section + text.slice(at));
+// The changelog with a section for `want`, unreleased, so the release notes
+// have a place before the bump is committed. An undated top section,
+// "## Unreleased" or `current`'s when tagged(current) is false, becomes it,
+// lines and all; otherwise an empty one goes above the first section. The
+// release's own commit dates it; --tag refuses it until then.
+// -> {text, adopted: the heading it took over, or null}
+function startSection(text, want, current, tagged) {
+  const heading = `## ${want} (unreleased)`;
+  const [top] = sections(text);
+  if (top && !top.date && (top.v === null ? /^## unreleased$/i.test(top.heading) : top.v === current && !tagged(current)))
+    return { text: text.slice(0, top.at) + heading + text.slice(top.at + top.heading.length), adopted: top.heading };
+  const section = `${heading}\n\n- \n\n`;
+  return { text: top ? text.slice(0, top.at) + section + text.slice(top.at) : `${text.replace(/\s*$/, '\n\n')}${section}`, adopted: null };
 }
 
 // git, here: its stdout, or null when it fails.
@@ -209,8 +269,8 @@ function tag(current) {
   if (status.trim()) fail([`the working tree has changes; commit or stash them first:\n${status.trimEnd()}`]);
   const p = problems(current);
   if (p.length) fail(p, `Run node tools/version.js ${current} (or npm run bump) and commit, then tag.`);
-  const heading = changelogHeading(current);
-  if (/unreleased/i.test(heading)) fail([`${CHANGELOG}: "${heading}" is not dated`], `Write the release's date, ## ${current} (YYYY-MM-DD), commit it to main, then tag.`);
+  const notes = releaseProblems(read(CHANGELOG), current, today());
+  if (notes.length) fail(notes, `Correct ${CHANGELOG}, commit it to main, then tag.`);
   if ((git(['tag', '-l', name]) || '').trim()) fail([`${name} already exists here; bump the version first`]);
   const remote = git(['ls-remote', '--tags', 'origin', `refs/tags/${name}`]);
   if (remote === null) console.log(`(origin could not be reached; ${name} was not checked there)`);
@@ -290,6 +350,12 @@ function main() {
   if ((git(['tag', '-l', `v${want}`]) || '').trim()) fail([`v${want} is already a tag; give the next free version instead (git tag -l)`]);
   const before = problems(current);
   if (before.length) fail(before, `Fix these first, so that the bump leaves no ${current} behind.`);
+  // The changelog as the bump leaves it, decided before anything is written:
+  // an undated top section it does not take over would end up below the new
+  // one, its lines in no release's notes.
+  const log = fs.existsSync(path.join(ROOT, CHANGELOG)) && !changelogHas(want) ? startSection(read(CHANGELOG), want, current, (v) => !!(git(['tag', '-l', `v${v}`]) || '').trim()) : null;
+  const [top] = log && !log.adopted ? sections(read(CHANGELOG)) : [];
+  if (top && !top.date) fail([`${CHANGELOG}:${top.line}: "${top.heading}" is undated, and ## ${want} would go above it, where no release's notes hold its lines; write its release's date, (YYYY-MM-DD), or rename it "## Unreleased" to make its lines ${want}'s`]);
 
   // Each place's values, last first so that earlier offsets hold.
   const edits = new Map(); // file -> [[start, end, text]]
@@ -308,14 +374,18 @@ function main() {
   }
   const build = spawnSync(process.execPath, [path.join(ROOT, 'tools', 'concat.js')], { cwd: ROOT, encoding: 'utf8' });
   if (build.status !== 0) fail([`tools/concat.js failed: ${build.stdout}${build.stderr}`]);
-  const log = fs.existsSync(path.join(ROOT, CHANGELOG)) && !changelogHas(want);
-  if (log) changelogStart(want);
+  if (log) fs.writeFileSync(path.join(ROOT, CHANGELOG), log.text);
   const after = problems(want);
   if (after.length) fail(after);
 
-  console.log(`luccet ${current} → ${want}: ${[...edits.keys(), 'luccet.js'].join(', ')}${log ? `; ${CHANGELOG} has a new section to fill` : ''}`);
-  console.log(`Next: ${log ? `write the ${want} section of ${CHANGELOG}, ` : ''}npm test, commit; on the release's day date the section, and once it is on main: npm run tag, then git push origin v${want}`);
-  console.log('npm run tag refuses a tag the release workflow would: a dirty tree, a place that disagrees, an undated section, a tag that exists.');
+  const fill = log && !log.adopted;
+  const said = !log ? '' : log.adopted ? `; ${CHANGELOG}'s "${log.adopted}" is now ## ${want} (unreleased)` : `; ${CHANGELOG} has a new section to fill`;
+  console.log(`luccet ${current} → ${want}: ${[...edits.keys(), 'luccet.js'].join(', ')}${said}`);
+  console.log(`Next: ${fill ? `write the ${want} section of ${CHANGELOG}, ` : ''}npm test, commit; on the release's day date the section, and once it is on main: npm run tag, then git push origin v${want}`);
+  console.log('npm run tag refuses a tag the release workflow would: a dirty tree, a place that disagrees, a changelog section undated or below another, a tag that exists.');
 }
 
-main();
+if (require.main === module) main();
+
+// The changelog's rules, for test/version.js.
+module.exports = { sections, changelogProblems, releaseProblems, startSection };

@@ -57,7 +57,7 @@ const titleSlot = (slot) => (safe && !SLOTS.has(slot) ? 'div' : slot);
 // these elements and attributes, quoted values, escaped text, balanced, one
 // <math>. Anything else is translated again from the formula's TeX.
 const MATH_TAG = new Set('math mi mn mo ms mtext mspace mrow mfrac msqrt mroot mstyle merror mpadded mphantom msub msup msubsup munder mover munderover mmultiscripts mprescripts none mtable mtr mtd'.split(' '));
-const MATH_ATTR = new Set('accent accentunder class columnalign columnspacing depth dir display displaystyle fence form height largeop linethickness lspace mathbackground mathcolor mathsize mathvariant maxsize minsize movablelimits rowalign rowspacing rspace scriptlevel separator stretchy symmetric voffset width'.split(' '));
+const MATH_ATTR = new Set('accent accentunder class columnalign columnspacing columnspan depth dir display displaystyle fence form height largeop linethickness lspace mathbackground mathcolor mathsize mathvariant maxsize minsize movablelimits rowalign rowspacing rspace scriptlevel separator stretchy symmetric voffset width'.split(' '));
 const MATH_TOKEN = /<(\/?)([a-z]+)((?: [a-z]+="[^"<>]*")*)>|[^<]+/y;
 function mathShape(s) {
   const open = [];

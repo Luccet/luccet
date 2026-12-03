@@ -189,6 +189,56 @@ $\binom{n}{k} \sqrt{2} \sqrt[3]{x}$
 <p><span class="t-math" data-tex="\binom{n}{k} \sqrt{2} \sqrt[3]{x}"><math><mrow><mo fence="true" form="prefix" stretchy="true" symmetric="true">(</mo><mfrac linethickness="0"><mi>n</mi><mi>k</mi></mfrac><mo fence="true" form="postfix" stretchy="true" symmetric="true">)</mo></mrow><mspace width="0.1667em"></mspace><msqrt><mn>2</mn></msqrt><mroot><mi>x</mi><mn>3</mn></mroot></math></span></p>
 ````
 
+## tex/fraction-infix
+
+spec: math#fractions
+
+`\over`, `\atop`, `\above`, `\choose`, `\brace` and `\brack` stand between the two parts of a group. `\atop` and the bracketed three draw no rule; `\above` draws one as thick as the length after it, in em.
+
+````luccet
+${a \over b} {a \atop b} {a \above 2pt b} {n \choose k} {n \brace k} {n \brack k}$
+````
+
+````html
+<p><span class="t-math" data-tex="{a \over b} {a \atop b} {a \above 2pt b} {n \choose k} {n \brace k} {n \brack k}"><math><mrow><mfrac><mi>a</mi><mi>b</mi></mfrac></mrow><mrow><mfrac linethickness="0"><mi>a</mi><mi>b</mi></mfrac></mrow><mrow><mfrac linethickness="0.2em"><mi>a</mi><mi>b</mi></mfrac></mrow><mrow><mrow><mo fence="true" form="prefix" stretchy="true" symmetric="true">(</mo><mfrac linethickness="0"><mi>n</mi><mi>k</mi></mfrac><mo fence="true" form="postfix" stretchy="true" symmetric="true">)</mo></mrow></mrow><mrow><mrow><mo fence="true" form="prefix" stretchy="true" symmetric="true">{</mo><mfrac linethickness="0"><mi>n</mi><mi>k</mi></mfrac><mo fence="true" form="postfix" stretchy="true" symmetric="true">}</mo></mrow></mrow><mrow><mrow><mo fence="true" form="prefix" stretchy="true" symmetric="true">[</mo><mfrac linethickness="0"><mi>n</mi><mi>k</mi></mfrac><mo fence="true" form="postfix" stretchy="true" symmetric="true">]</mo></mrow></mrow></math></span></p>
+````
+
+## tex/genfrac
+
+spec: math#fractions
+
+`\genfrac` takes the delimiters (empty or `.` for none), the rule's thickness (empty for the default), the style (empty for the current one, else 0 display to 3 scriptscript) and the two parts. `\genfrac{(}{)}{0pt}{}` is `\binom`, and `\genfrac{}{}{}{0}` is `\dfrac`.
+
+````luccet
+$\genfrac{(}{)}{0pt}{}{n}{k} = \binom{n}{k}, \genfrac{}{}{}{0}{a}{b}, \genfrac{\langle}{.}{1pt}{2}{a}{b}$
+````
+
+````html
+<p><span class="t-math" data-tex="\genfrac{(}{)}{0pt}{}{n}{k} = \binom{n}{k}, \genfrac{}{}{}{0}{a}{b}, \genfrac{\langle}{.}{1pt}{2}{a}{b}"><math><mrow><mo fence="true" form="prefix" stretchy="true" symmetric="true">(</mo><mfrac linethickness="0"><mi>n</mi><mi>k</mi></mfrac><mo fence="true" form="postfix" stretchy="true" symmetric="true">)</mo></mrow><mo>=</mo><mrow><mo fence="true" form="prefix" stretchy="true" symmetric="true">(</mo><mfrac linethickness="0"><mi>n</mi><mi>k</mi></mfrac><mo fence="true" form="postfix" stretchy="true" symmetric="true">)</mo></mrow><mspace width="0.1667em"></mspace><mo>,</mo><mstyle displaystyle="true" scriptlevel="0"><mfrac><mi>a</mi><mi>b</mi></mfrac></mstyle><mspace width="0.1667em"></mspace><mo>,</mo><mstyle displaystyle="false" scriptlevel="1"><mrow><mo fence="true" form="prefix" stretchy="true" symmetric="true">⟨</mo><mfrac linethickness="0.1em"><mi>a</mi><mi>b</mi></mfrac></mrow></mstyle></math></span></p>
+````
+
+## tex/fraction-rule-errors
+
+spec: math#fractions diagnostics#tex-argument
+
+A rule cannot be thinner than nothing, and `\genfrac`'s style is empty or 0 to 3; each is reported at its command.
+
+````luccet
+${a \above -1pt b}$
+
+$\genfrac{}{}{}{4}{a}{b}$
+````
+
+````html
+<p><span class="t-math t-error" data-tex="{a \above -1pt b}">{a \above -1pt b}</span></p>
+<p><span class="t-math t-error" data-tex="\genfrac{}{}{}{4}{a}{b}">\genfrac{}{}{}{4}{a}{b}</span></p>
+````
+
+````diagnostics
+1:5-1:11 error tex.argument "thinner than nothing"
+3:2-3:10 error tex.argument "is not a style"
+````
+
 ## tex/big-operators
 
 spec: math#operators
@@ -431,6 +481,67 @@ $\begin{array}{l|r} a & b \\ \hline c & d \end{array}$
 
 ````html
 <p><span class="t-math" data-tex="\begin{array}{l|r} a &amp; b \\ \hline c &amp; d \end{array}"><math><mtable><mtr><mtd class="t-left"><mi>a</mi></mtd><mtd class="t-right t-vline"><mi>b</mi></mtd></mtr><mtr class="t-hline"><mtd class="t-left"><mi>c</mi></mtd><mtd class="t-right t-vline"><mi>d</mi></mtd></mtr></mtable></math></span></p>
+````
+
+## tex/env-array-rules
+
+spec: math#environments
+
+At the start of a row, `\hdashline` is a dashed line above it and `\cline{2-2}` a line over the second column only; after the last `\\`, a line is under the table.
+
+````luccet
+$\begin{array}{c|c} a & b \\ \hdashline c & d \\ \cline{2-2} e & f \\ \hdashline \end{array}$
+````
+
+````html
+<p><span class="t-math" data-tex="\begin{array}{c|c} a &amp; b \\ \hdashline c &amp; d \\ \cline{2-2} e &amp; f \\ \hdashline \end{array}"><math><mtable><mtr><mtd><mi>a</mi></mtd><mtd class="t-vline"><mi>b</mi></mtd></mtr><mtr class="t-hdashline"><mtd><mi>c</mi></mtd><mtd class="t-vline"><mi>d</mi></mtd></mtr><mtr class="t-hdashline-end"><mtd><mi>e</mi></mtd><mtd class="t-vline t-cline"><mi>f</mi></mtd></mtr></mtable></math></span></p>
+````
+
+## tex/env-multicolumn
+
+spec: math#environments
+
+A cell that starts with `\multicolumn` spans its columns, with its own alignment and lines, in place of theirs: as in LaTeX, a line between two columns is the left one's, so `\multicolumn{1}{c}{g}` takes away the line after `g` too. Its alignment is said even when it is centred, the default, so it holds in `cases`, whose columns are left-aligned.
+
+````luccet
+$\begin{array}{|l|c|r|} \multicolumn{2}{|c|}{ab} & c \\ d & \multicolumn{2}{c|}{ef} \\ \multicolumn{1}{c}{g} & h & i \end{array}$
+
+$\begin{cases} 0 & x < 0 \\ \multicolumn{2}{c}{1} \end{cases}$
+````
+
+````html
+<p><span class="t-math" data-tex="\begin{array}{|l|c|r|} \multicolumn{2}{|c|}{ab} &amp; c \\ d &amp; \multicolumn{2}{c|}{ef} \\ \multicolumn{1}{c}{g} &amp; h &amp; i \end{array}"><math><mtable><mtr><mtd columnspan="2" class="t-center t-vline t-vline-end"><mrow><mi>a</mi><mi>b</mi></mrow></mtd><mtd class="t-right t-vline-end"><mi>c</mi></mtd></mtr><mtr><mtd class="t-left t-vline"><mi>d</mi></mtd><mtd columnspan="2" class="t-center t-vline t-vline-end"><mrow><mi>e</mi><mi>f</mi></mrow></mtd></mtr><mtr><mtd class="t-center"><mi>g</mi></mtd><mtd><mi>h</mi></mtd><mtd class="t-right t-vline t-vline-end"><mi>i</mi></mtd></mtr></mtable></math></span></p>
+<p><span class="t-math" data-tex="\begin{cases} 0 &amp; x &lt; 0 \\ \multicolumn{2}{c}{1} \end{cases}"><math><mrow><mo fence="true" form="prefix" stretchy="true" symmetric="true">{</mo><mtable class="t-cases"><mtr><mtd><mn>0</mn></mtd><mtd><mi>x</mi><mo>&lt;</mo><mn>0</mn></mtd></mtr><mtr><mtd columnspan="2" class="t-center"><mn>1</mn></mtd></mtr></mtable></mrow></math></span></p>
+````
+
+## tex/env-array-errors
+
+spec: math#environments diagnostics#tex-argument diagnostics#tex-misplaced
+
+A `\cline` range is the first and last column, counted from 1; `\multicolumn`'s spec is one column; a line goes at the start of a row; and an aligned environment's cells pair at `&`, so a cell cannot span them.
+
+````luccet
+$\begin{array}{cc} \cline{2-1} a & b \end{array}$
+
+$\begin{array}{cc} \multicolumn{2}{lr}{a} \end{array}$
+
+$\begin{array}{cc} a & b \hdashline \end{array}$
+
+$\begin{aligned} \multicolumn{2}{c}{a} \end{aligned}$
+````
+
+````html
+<p><span class="t-math t-error" data-tex="\begin{array}{cc} \cline{2-1} a &amp; b \end{array}">\begin{array}{cc} \cline{2-1} a &amp; b \end{array}</span></p>
+<p><span class="t-math t-error" data-tex="\begin{array}{cc} \multicolumn{2}{lr}{a} \end{array}">\begin{array}{cc} \multicolumn{2}{lr}{a} \end{array}</span></p>
+<p><span class="t-math t-error" data-tex="\begin{array}{cc} a &amp; b \hdashline \end{array}">\begin{array}{cc} a &amp; b \hdashline \end{array}</span></p>
+<p><span class="t-math t-error" data-tex="\begin{aligned} \multicolumn{2}{c}{a} \end{aligned}">\begin{aligned} \multicolumn{2}{c}{a} \end{aligned}</span></p>
+````
+
+````diagnostics
+1:20-1:26 error tex.argument "is not a range of columns"
+3:20-3:32 error tex.argument "is not one column"
+5:26-5:36 error tex.misplaced "is not at the start of a row"
+7:18-7:30 error tex.misplaced "in an aligned environment"
 ````
 
 ## tex/display-lines
